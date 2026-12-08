@@ -10,7 +10,6 @@ tags:
   - Python
 category:
   - LearnPy
-  - Tutorial
 section: notes
 author: nikonikoni
 draft: false

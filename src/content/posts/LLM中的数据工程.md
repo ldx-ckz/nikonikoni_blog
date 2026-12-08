@@ -7,7 +7,8 @@ updated: 2026-11-27
 description: 从 Common Crawl 网页到训练 token，梳理语言识别、质量过滤、三种粒度的去重、语料配比、合成数据，以及训练后的记忆与污染评估。
 tags:
   - LLM
-  - Deep Learning
+  - DL
+  - Pre-training
 category:
   - LLM
 section: technical
