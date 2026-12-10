@@ -5,8 +5,328 @@
   <link href="https://miku.nikonikoni.blog/" rel="alternate" type="text/html"/>
   <link href="https://miku.nikonikoni.blog/atom.xml" rel="self" type="application/atom+xml"/>
   <id>https://miku.nikonikoni.blog/</id>
-  <updated>2026-12-08T08:11:38.987Z</updated>
+  <updated>2026-12-10T06:07:13.965Z</updated>
   <language>zh_CN</language>
+  <entry>
+    <title>Why GAE Works</title>
+    <link href="https://miku.nikonikoni.blog/posts/why_gae_works/" rel="alternate" type="text/html"/>
+    <id>https://miku.nikonikoni.blog/posts/why_gae_works/</id>
+    <published>2026-12-10T00:00:00.000Z</published>
+    <updated>2026-12-10T00:00:00.000Z</updated>
+    <summary>从 n-step 优势估计出发，通过偏差与方差权衡、奖励塑形及响应函数，拆解 GAE 的数学原理及其有效性。</summary>
+    <content type="html"><![CDATA[<h1>Why GAE Works</h1>
+<h2>1. 回顾优势估计</h2>
+<p>考虑策略梯度定理：</p>
+<p>$$
+\nabla_\theta J(\theta)
+=\mathbb E_{\pi_\theta}\left[
+\nabla_\theta\log\pi_\theta(a_t\mid s_t)Q^\pi(s_t,a_t)
+\right].
+$$</p>
+<p>它有一个重要性质：引入一个仅依赖于状态的基准函数 $b(s_t)$，不会改变策略梯度。这是因为</p>
+<p>$$
+\begin{aligned}
+&amp;\mathbb E_{a_t\sim\pi_\theta(\cdot\mid s_t)}
+\left[\nabla_\theta\log\pi_\theta(a_t\mid s_t)b(s_t)\right]\
+&amp;=b(s_t)\sum_a\pi_\theta(a\mid s_t)\nabla_\theta\log\pi_\theta(a\mid s_t)\
+&amp;=b(s_t)\nabla_\theta\sum_a\pi_\theta(a\mid s_t)=0.
+\end{aligned}
+$$</p>
+<p>因此，</p>
+<p>$$
+\nabla_\theta J(\theta)
+=\mathbb E_{\pi_\theta}\left[
+\nabla_\theta\log\pi_\theta(a_t\mid s_t)
+\left(Q^\pi(s_t,a_t)-b(s_t)\right)
+\right].
+$$</p>
+<p>不仅如此，选择合适的基准函数，还可以使我们在使用随机样本近似真实梯度时减小估计的方差。可以得出，能最小化此方差的最优基准为</p>
+<p>$$
+b^*(s_t)=
+\frac{
+\mathbb E_{a_t\sim\pi_\theta(\cdot\mid s_t)}\left[
+\left|\nabla_\theta\log\pi_\theta(a_t\mid s_t)\right|^2Q^\pi(s_t,a_t)
+\right]
+}{
+\mathbb E_{a_t\sim\pi_\theta(\cdot\mid s_t)}\left[
+\left|\nabla_\theta\log\pi_\theta(a_t\mid s_t)\right|^2
+\right]
+}.
+$$</p>
+<p>由于其形式较为复杂，我们通常采用更简单的次优基准：</p>
+<p>$$
+b(s_t)=\mathbb E_{a_t\sim\pi_\theta(\cdot\mid s_t)}
+\left[Q^\pi(s_t,a_t)\right]=V^\pi(s_t).
+$$</p>
+<p>由此，策略梯度可以写为</p>
+<p>$$
+\nabla_\theta J(\theta)
+=\mathbb E_{\pi_\theta}\left[
+\nabla_\theta\log\pi_\theta(a_t\mid s_t)A^\pi(s_t,a_t)
+\right],
+$$</p>
+<p>其中</p>
+<p>$$
+A^\pi(s_t,a_t)=Q^\pi(s_t,a_t)-V^\pi(s_t)
+$$</p>
+<p>为优势函数，反映了某一动作相对于当前策略平均行为的优势。</p>
+<p>那么，如何估计优势函数呢？</p>
+<h2>2. 优势函数估计</h2>
+<h3>2.1 n-step 估计</h3>
+<p>假设我们已经有一个近似价值函数 $V_\phi(s)$，$r_t$ 表示从 $s_t$ 执行 $a_t$ 并转移至 $s_{t+1}$ 时获得的奖励，$V^\pi,Q^\pi,A^\pi$ 均采用折扣因子 $\gamma$。</p>
+<p>定义 $n$-step 回报及优势估计：</p>
+<p>$$
+G_t^{(n)}=\sum_{l=0}^{n-1}\gamma^l r_{t+l}
++\gamma^n V_\phi(s_{t+n}),
+$$</p>
+<p>$$
+\boxed{
+\hat A_t^{(n)}=G_t^{(n)}-V_\phi(s_t)
+=\sum_{l=0}^{n-1}\gamma^l r_{t+l}
++\gamma^n V_\phi(s_{t+n})-V_\phi(s_t)
+}.
+$$</p>
+<ul>
+<li>
+<p>当 $n=1$ 时，退化为单步 TD 估计：</p>
+<p>$$
+\hat A_t^{\mathrm{TD}}=r_t+\gamma V_\phi(s_{t+1})-V_\phi(s_t).
+$$</p>
+</li>
+<li>
+<p>当 $n=T-t$ 时，若 $s_T$ 为终止状态且 $V_\phi(s_T)=0$，则退化为 MC 估计：</p>
+<p>$$
+\hat A_t^{\mathrm{MC}}=\sum_{l=0}^{T-t-1}\gamma^l r_{t+l}-V_\phi(s_t).
+$$</p>
+</li>
+</ul>
+<p>我们来分析一下二者的偏差与方差。</p>
+<h3>2.2 Bias-Variance Tradeoff</h3>
+<p>定义价值函数的估计误差为</p>
+<p>$$
+\varepsilon(s)=V_\phi(s)-V^\pi(s).
+$$</p>
+<p>将其代入 $n$-step 优势估计，得到</p>
+<p>$$
+\begin{aligned}
+\hat A_t^{(n)}
+={}&amp;\sum_{l=0}^{n-1}\gamma^l r_{t+l}
++\gamma^n V^\pi(s_{t+n})-V^\pi(s_t)\
+&amp;+\gamma^n\varepsilon(s_{t+n})-\varepsilon(s_t).
+\end{aligned}
+$$</p>
+<p>由贝尔曼方程，</p>
+<p>$$
+\mathbb E_\pi\left[
+\sum_{l=0}^{n-1}\gamma^l r_{t+l}+\gamma^n V^\pi(s_{t+n})
+\mid s_t,a_t\right]=Q^\pi(s_t,a_t).
+$$</p>
+<p>因此，</p>
+<p>$$
+\mathbb E_\pi[\hat A_t^{(n)}\mid s_t,a_t]
+=A^\pi(s_t,a_t)+\gamma^n\mathbb E_\pi[\varepsilon(s_{t+n})\mid s_t,a_t]
+-\varepsilon(s_t),
+$$</p>
+<p>即</p>
+<p>$$
+\boxed{
+\operatorname{Bias}(\hat A_t^{(n)}\mid s_t,a_t)
+=\gamma^n\mathbb E_\pi[\varepsilon(s_{t+n})\mid s_t,a_t]
+-\varepsilon(s_t)
+}.
+$$</p>
+<p>其中，$-\varepsilon(s_t)$ 仅依赖于状态，可以视为额外的基准项，不会给策略梯度引入偏差。真正影响策略梯度的是自举产生的误差 $\gamma^n\mathbb E_\pi[\varepsilon(s_{t+n})\mid s_t,a_t]$。当 $0\leq\gamma&lt;1$ 且价值函数误差有界时，该项随 $n$ 增大而趋于零。</p>
+<p>对于方差，由于在给定 $s_t,a_t$ 后，$V_\phi(s_t)$ 是常数，因此</p>
+<p>$$
+\operatorname{Var}(\hat A_t^{(n)}\mid s_t,a_t)
+=\operatorname{Var}(G_t^{(n)}\mid s_t,a_t).
+$$</p>
+<p>随着 $n$ 增大，估计通常会引入更多随机奖励及状态转移，方差往往增大。</p>
+<p>又因为</p>
+<p>$$
+\operatorname{MSE}(\hat A_t^{(n)})
+=\operatorname{Bias}(\hat A_t^{(n)})^2
++\operatorname{Var}(\hat A_t^{(n)}),
+$$</p>
+<p>所以选择固定的 $n$ 时，通常需要在偏差与方差之间权衡。</p>
+<h2>3. 广义优势估计</h2>
+<p>定义 TD 残差：</p>
+<p>$$
+\delta_t^V=r_t+\gamma V_\phi(s_{t+1})-V_\phi(s_t).
+$$</p>
+<p>则有</p>
+<p>$$
+\begin{aligned}
+\hat A_t^{(1)}&amp;=\delta_t^V,\
+\hat A_t^{(2)}&amp;=r_t+\gamma r_{t+1}+\gamma^2V_\phi(s_{t+2})-V_\phi(s_t)\
+&amp;=\delta_t^V+\gamma\delta_{t+1}^V.
+\end{aligned}
+$$</p>
+<p>推广可得</p>
+<p>$$
+\hat A_t^{(k)}=\sum_{l=0}^{k-1}\gamma^l\delta_{t+l}^V.
+$$</p>
+<p>在 $n$-step 估计中，我们需要选择固定的 $n$ 来权衡偏差与方差。那么，我们是否可以对所有步数的优势估计进行加权平均，从而构造一种更灵活的估计？</p>
+<p>由此，对于 $0\leq\lambda&lt;1$，定义 GAE：</p>
+<p>$$
+\begin{aligned}
+\hat A_t^{\mathrm{GAE}(\gamma,\lambda)}
+&amp;=(1-\lambda)\sum_{k=1}^{\infty}\lambda^{k-1}\hat A_t^{(k)}\
+&amp;=(1-\lambda)\left[\delta_t^V+\lambda(\delta_t^V+\gamma\delta_{t+1}^V)+\cdots\right]\
+&amp;=(1-\lambda)\left[\delta_t^V(1+\lambda+\lambda^2+\cdots)
++\gamma\delta_{t+1}^V(\lambda+\lambda^2+\cdots)+\cdots\right]\
+&amp;=\delta_t^V+\gamma\lambda\delta_{t+1}^V+(\gamma\lambda)^2\delta_{t+2}^V+\cdots.
+\end{aligned}
+$$</p>
+<p>最终得到</p>
+<p>$$
+\boxed{\hat A_t^{\mathrm{GAE}(\gamma,\lambda)}
+=\sum_{l=0}^{\infty}(\gamma\lambda)^l\delta_{t+l}^V}.
+$$</p>
+<h2>4. 奖励塑形</h2>
+<h3>4.1 基于势函数的奖励塑形</h3>
+<p>为了理解 GAE，我们引入奖励塑形。</p>
+<p>设原始奖励为 $r(s,a,s')$，引入一个任意的状态标量函数 $\Phi:\mathcal S\to\mathbb R$，称为势函数。定义塑形后的奖励：</p>
+<p>$$
+\tilde r(s,a,s')=r(s,a,s')+\gamma\Phi(s')-\Phi(s).
+$$</p>
+<p>这一过程称为基于势函数的奖励塑形。考虑塑形后的折扣回报：</p>
+<p>$$
+\begin{aligned}
+\tilde G_t
+&amp;=\sum_{l=0}^{\infty}\gamma^l\tilde r_{t+l}\
+&amp;=\sum_{l=0}^{\infty}\gamma^l r_{t+l}
++\sum_{l=0}^{\infty}\gamma^{l+1}\Phi(s_{t+l+1})
+-\sum_{l=0}^{\infty}\gamma^l\Phi(s_{t+l})\
+&amp;=G_t-\Phi(s_t).
+\end{aligned}
+$$</p>
+<p>这里假设 $0\leq\gamma&lt;1$ 且势函数有界。</p>
+<p>于是，</p>
+<p>$$
+\begin{aligned}
+\tilde Q^{\pi,\gamma}(s,a)
+&amp;=\mathbb E_\pi[\tilde G_t\mid s_t=s,a_t=a]\
+&amp;=Q^{\pi,\gamma}(s,a)-\Phi(s),\
+\tilde V^{\pi,\gamma}(s)
+&amp;=V^{\pi,\gamma}(s)-\Phi(s).
+\end{aligned}
+$$</p>
+<p>进而，</p>
+<p>$$
+\boxed{
+\tilde A^{\pi,\gamma}(s,a)
+=\tilde Q^{\pi,\gamma}(s,a)-\tilde V^{\pi,\gamma}(s)
+=A^{\pi,\gamma}(s,a)
+}.
+$$</p>
+<p>即在相同折扣因子 $\gamma$ 下，基于势函数的奖励塑形不改变优势函数。</p>
+<p>若令 $\Phi(s)=V^{\pi,\gamma}(s)$，则</p>
+<p>$$
+\begin{cases}
+\tilde V^{\pi,\gamma}(s)=0,\
+\tilde Q^{\pi,\gamma}(s,a)=A^{\pi,\gamma}(s,a).
+\end{cases}
+$$</p>
+<p>此时，塑形后的奖励恰好为真实价值函数的 TD 残差：</p>
+<p>$$
+\tilde r_t=r_t+\gamma V^{\pi,\gamma}(s_{t+1})-V^{\pi,\gamma}(s_t)
+=\delta_t^{V^{\pi,\gamma}}.
+$$</p>
+<p>实际中，我们只能令 $\Phi(s)=V_\phi(s)$，于是 $\tilde r_t=\delta_t^V$。当 $\lambda=1$ 时，GAE 即塑形奖励的 $\gamma$-折扣回报；当 $\lambda&lt;1$ 时，则有</p>
+<p>$$
+\hat A_t^{\mathrm{GAE}(\gamma,\lambda)}
+=\sum_{l=0}^{\infty}(\gamma\lambda)^l\tilde r_{t+l}
+=\sum_{l=0}^{\infty}(\gamma\lambda)^l\delta_{t+l}^V.
+$$</p>
+<p>因此，<strong>GAE 可以视为对原始奖励进行塑形后，再采用更强折扣的 MC 估计。</strong></p>
+<h3>4.2 响应函数</h3>
+<p>要理解为什么奖励塑形后可以采用更强的折扣，我们先定义响应函数：</p>
+<p>$$
+\chi(l;s_t,a_t)=\mathbb E_\pi[r_{t+l}\mid s_t,a_t]
+-\mathbb E_\pi[r_{t+l}\mid s_t].
+$$</p>
+<p>它衡量当前动作相对于策略平均行为对 $l$ 步之后奖励的影响。于是，</p>
+<p>$$
+\begin{aligned}
+A^{\pi,\gamma}(s_t,a_t)
+&amp;=\sum_{l=0}^{\infty}\gamma^l\left(
+\mathbb E_\pi[r_{t+l}\mid s_t,a_t]-\mathbb E_\pi[r_{t+l}\mid s_t]\right)\
+&amp;=\sum_{l=0}^{\infty}\gamma^l\chi(l;s_t,a_t).
+\end{aligned}
+$$</p>
+<p>由于 $\gamma^l$ 随 $l$ 指数衰减，若直接减小 $\gamma$，便可能忽略当前动作对较远未来奖励的影响，从而使折扣优势偏离无折扣优势。</p>
+<p>令 $\Phi=V^{\pi,\gamma}$，塑形后的响应函数为</p>
+<p>$$
+\tilde\chi(l;s_t,a_t)=\mathbb E_\pi[\tilde r_{t+l}\mid s_t,a_t]
+-\mathbb E_\pi[\tilde r_{t+l}\mid s_t].
+$$</p>
+<p><strong>当 $l=0$ 时：</strong> 由贝尔曼方程，</p>
+<p>$$
+\begin{aligned}
+\mathbb E_\pi[\tilde r_t\mid s_t,a_t]
+&amp;=Q^{\pi,\gamma}(s_t,a_t)-V^{\pi,\gamma}(s_t)\
+&amp;=A^{\pi,\gamma}(s_t,a_t),\
+\mathbb E_\pi[\tilde r_t\mid s_t]
+&amp;=\sum_a\pi(a\mid s_t)A^{\pi,\gamma}(s_t,a)=0.
+\end{aligned}
+$$</p>
+<p>因此，</p>
+<p>$$
+\tilde\chi(0;s_t,a_t)=A^{\pi,\gamma}(s_t,a_t).
+$$</p>
+<p><strong>当 $l&gt;0$ 时：</strong> 由状态价值函数的贝尔曼方程，</p>
+<p>$$
+\begin{aligned}
+\mathbb E_\pi[\tilde r_{t+l}\mid s_{t+l}]
+&amp;=\mathbb E_\pi[r_{t+l}+\gamma V^{\pi,\gamma}(s_{t+l+1})\mid s_{t+l}]
+-V^{\pi,\gamma}(s_{t+l})\
+&amp;=0.
+\end{aligned}
+$$</p>
+<p>由马尔可夫性质和全期望公式，</p>
+<p>$$
+\begin{aligned}
+\mathbb E_\pi[\tilde r_{t+l}\mid s_t,a_t]
+&amp;=\mathbb E_\pi\left[\mathbb E_\pi[\tilde r_{t+l}\mid s_{t+l}]\mid s_t,a_t\right]=0,\
+\mathbb E_\pi[\tilde r_{t+l}\mid s_t]&amp;=0.
+\end{aligned}
+$$</p>
+<p>因此，对于 $l&gt;0$，有 $\tilde\chi(l;s_t,a_t)=0$。综上，</p>
+<p>$$
+\boxed{
+\tilde\chi(l;s_t,a_t)=
+\begin{cases}
+A^{\pi,\gamma}(s_t,a_t),&amp;l=0,\
+0,&amp;l&gt;0.
+\end{cases}
+}
+$$</p>
+<p>即</p>
+<p>$$
+\tilde A^{\pi,\gamma}(s_t,a_t)
+=\sum_{l=0}^{\infty}\gamma^l\tilde\chi(l;s_t,a_t)
+=\tilde\chi(0;s_t,a_t)
+=A^{\pi,\gamma}(s_t,a_t).
+$$</p>
+<p><strong>当势函数为真实价值函数时，奖励塑形将时间上延迟的响应转化为即时响应，而不改变原有的折扣优势。</strong></p>
+<p>因此，在 GAE 的表达式</p>
+<p>$$
+\hat A_t^{\mathrm{GAE}(\gamma,\lambda)}
+=\delta_t^V+\gamma\lambda\delta_{t+1}^V+(\gamma\lambda)^2\delta_{t+2}^V+\cdots
+$$</p>
+<p>中，若 $V_\phi=V^{\pi,\gamma}$，未来的 TD 残差对当前优势估计的条件期望没有贡献，却会引入额外的随机波动。此时，即使取 $\lambda=0$，也不会使优势估计产生偏差。</p>
+<p>但实际上 $V_\phi$ 只是近似价值函数，奖励塑形只能在一定程度上缩短响应在时间上的分布，因此不能取 $\lambda=0$。</p>
+<h2>References</h2>
+<ul>
+<li>Schulman, J., Moritz, P., Levine, S., Jordan, M. I., &amp; Abbeel, P. (2016). <a href="https://arxiv.org/abs/1506.02438">High-Dimensional Continuous Control Using Generalized Advantage Estimation</a>. <em>International Conference on Learning Representations (ICLR)</em>.</li>
+</ul>
+]]></content>
+    <author>
+      <name>nikonikoni</name>
+    </author>
+    <category term="RL"></category>
+  </entry>
   <entry>
     <title>从策略梯度到PPO</title>
     <link href="https://miku.nikonikoni.blog/posts/%E4%BB%8E%E7%AD%96%E7%95%A5%E6%A2%AF%E5%BA%A6%E5%88%B0ppo/" rel="alternate" type="text/html"/>
@@ -737,6 +1057,118 @@ $$</p>
       <name>nikonikoni</name>
     </author>
     <category term="RL"></category>
+  </entry>
+  <entry>
+    <title>从零开始的PEFT（一）——LoRA</title>
+    <link href="https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%80lora/" rel="alternate" type="text/html"/>
+    <id>https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%80lora/</id>
+    <published>2026-12-08T00:00:00.000Z</published>
+    <updated>2026-12-08T00:00:00.000Z</updated>
+    <summary>从全参数微调出发，推导 LoRA 的低秩更新与梯度计算，并分析低秩矩阵的子空间。</summary>
+    <content type="html"><![CDATA[<h1>从零开始的PEFT（一）——LoRA</h1>
+<h2>1. 全参数微调</h2>
+<p>设已有一个预训练的自回归语言模型 $P_\Phi(y\mid x)$，其中 $\Phi$ 为模型参数，$x$ 为上下文，$y$ 为目标序列。给定下游任务的训练集 $\mathcal Z={(x_i,y_i)}_{i=1}^N$，微调目标为</p>
+<p>$$
+\max_{\Phi}\sum_{(x,y)\in\mathcal Z}\sum_{t=1}^{|y|}
+\log P_\Phi(y_t\mid x,y_{&lt;t}).
+$$</p>
+<p>记预训练参数为 $\Phi_0$。从 $\Phi_0$ 出发，对负对数似然做梯度下降，得到 $\Phi^*=\Phi_0+\Delta\Phi$。全参数微调中，$|\Delta\Phi|=|\Phi_0|$，这使得每个下游任务都要训练并保存一整套参数更新，成本很高。</p>
+<h2>2. LoRA 的方法</h2>
+<p>我们希望用一个小参数集 $\theta$ 表示参数变化量 $\Delta\Phi=\Delta\Phi(\theta)$，使 $|\theta|\ll|\Phi_0|$。</p>
+<p>先考虑一个简单情形。设 $\Phi_0\in\mathbb R^D$，若存在固定的投影矩阵 $P\in\mathbb R^{D\times m}$，使得 $m\ll D$ 时，参数 $\Phi=\Phi_0+P\theta$ 就能取得较好的下游任务表现，那么只需优化 $\theta\in\mathbb R^m$。</p>
+<p>受低维更新的想法启发，LoRA 假设<strong>单个权重矩阵的更新量具有较低的有效秩</strong>。训练时冻结预训练权重 $W_0\in\mathbb R^{d\times k}$，把更新量写为</p>
+<p>$$
+W=W_0+\Delta W,\qquad \Delta W=BA,\qquad
+B\in\mathbb R^{d\times r},\quad A\in\mathbb R^{r\times k},
+\quad r\ll\min(d,k).
+$$</p>
+<p>于是 $\operatorname{rank}(\Delta W)\le r$。只训练 $A,B$，可训练参数量就从 $dk$ 降到 $r(d+k)$。原论文用高斯随机数初始化 $A$，将 $B$ 初始化为零，使训练从 $\Delta W=0$ 开始。实际更新带有缩放系数 $\alpha/r$，以下内容中将其省略。</p>
+<h2>3. 梯度分析</h2>
+<p>LoRA 减少了可训练参数和显存开销，但权重矩阵的大小仍是 $d\times k$。它怎样减少训练计算量？设输入 $X\in\mathbb R^{b\times d}$，每行对应一个输入向量。前向传播有两种等价写法。</p>
+<p><strong>① 先算权重更新，再乘输入。</strong> 先算 $\Delta W=BA$，再算 $Y=X(W_0+\Delta W)$。记 $G=\partial\mathcal L/\partial Y\in\mathbb R^{b\times k}$，按此顺序反向传播得</p>
+<p>$$
+\begin{aligned}
+\frac{\partial\mathcal L}{\partial W}
+&amp;=X^\top G\in\mathbb R^{d\times k},\
+\frac{\partial\mathcal L}{\partial B}
+&amp;=(X^\top G)A^\top\in\mathbb R^{d\times r},\
+\frac{\partial\mathcal L}{\partial A}
+&amp;=B^\top(X^\top G)\in\mathbb R^{r\times k}.
+\end{aligned}
+$$</p>
+<p>为得到 $A,B$ 的梯度，需要先算出完整的 $X^\top G$。这三次矩阵乘法的复杂度为 $O(bdk+2dkr)$。</p>
+<p><strong>② 先算低秩分支，再与原输出相加。</strong> 令 $Z=XB\in\mathbb R^{b\times r}$，则 $Y=XW_0+ZA$。沿低秩分支反向传播得</p>
+<p>$$
+\begin{aligned}
+\frac{\partial\mathcal L}{\partial A}
+&amp;=Z^\top G=(XB)^\top G\in\mathbb R^{r\times k},\
+\frac{\partial\mathcal L}{\partial Z}
+&amp;=GA^\top\in\mathbb R^{b\times r},\
+\frac{\partial\mathcal L}{\partial B}
+&amp;=X^\top(GA^\top)\in\mathbb R^{d\times r}.
+\end{aligned}
+$$</p>
+<p>这两种方法得到相同的参数梯度，但第二种复杂度为 $O(bdr+2bkr)$，明显小于第一种。所以，LoRA的前向传播应按照第二种方法进行。</p>
+<h2>4. 权重矩阵与秩的选择</h2>
+<p>对一个方阵 $W\in\mathbb R^{d\times d}$ 使用 LoRA，可训练参数量为 $2dr$。假设 Transformer 有 $L$ 层，每层对 $p$ 个这样的矩阵使用相同的秩 $r$，则</p>
+<p>$$
+N_{\mathrm{LoRA}}=2Lpdr.
+$$</p>
+<p>当 $L,d$ 给定时，固定参数预算就等价于固定 $pr$。可以只修改少数矩阵，给每个矩阵较大的 $r$；也可以修改更多矩阵，给每个矩阵较小的 $r$。在 GPT-3 的 WikiSQL 实验中，只修改 $W_q$、取 $r=8$，验证准确率为 $70.4%$；同时修改 $W_q,W_v$、各取 $r=4$，同一预算下达到 $73.7%$。</p>
+<p>若固定修改的矩阵，增大 $r$ 又意味着什么？把更新量展开为</p>
+<p>$$
+\Delta W=BA=\sum_{i=1}^r b_i a_i^\top,
+$$</p>
+<p>其中 $b_i$ 是 $B$ 的第 $i$ 列，$a_i^\top$ 是 $A$ 的第 $i$ 行。每一项的秩至多为 $1$。定义 $\mathcal S_r={\Delta W:\operatorname{rank}(\Delta W)\le r}$，则 $\mathcal S_1\subseteq\mathcal S_2\subseteq\cdots\subseteq\mathcal S_d$，因此</p>
+<p>$$
+\min_{\Delta W\in\mathcal S_{r+1}}\mathcal L(W_0+\Delta W)
+\le
+\min_{\Delta W\in\mathcal S_r}\mathcal L(W_0+\Delta W).
+$$</p>
+<p>较大的 $r$ 能表示更多更新，理论上可达到的最小训练损失也更低或相同。接下来，我们来说明，较大的 $r$ 带来的性能提升往往比较微弱。</p>
+<h2>5. 子空间分析</h2>
+<p>取输入矩阵 $X$ 的一行 $x\in\mathbb R^{1\times d}$。将第 $\Delta W$ 左乘 $x$，得到</p>
+<p>$$
+\Delta h=x\Delta W=(xB)A=\sum_{i=1}^{r}(xb_i),a_i^\top.
+$$</p>
+<p>其中 $b_i$ 是 $B$ 的第 $i$ 列，$a_i^\top$ 是 $A$ 的第 $i$ 行。系数 $xb_i$ 取决于输入在 $b_i$ 方向上的分量，$a_i^\top$ 给出相应的输出方向。于是输入、输出两侧的子空间分别为</p>
+<p>$$
+S_B=\operatorname{Col}(B)\subseteq\mathbb R^d,\qquad
+S_A=\operatorname{Row}(A)\subseteq\mathbb R^k.
+$$</p>
+<p>若 $x^\top\perp S_B$，则所有 $xb_i=0$，从而 $\Delta h=0$。对任意输入，$\Delta h$ 都是 $A$ 各行的线性组合，因此始终属于 $S_A$。</p>
+<p>为了找出 $B$ 的主要输入方向，对 $B$ 作奇异值分解，</p>
+<p>$$
+B=U\Sigma V^\top=\sum_{p=1}^{r}\sigma_p u_p v_p^\top,\qquad
+U=[u_1,\ldots,u_r]\in\mathbb R^{d\times r},\qquad
+\sigma_1\ge\cdots\ge\sigma_r\ge0.
+$$</p>
+<p>于是 $xB=\sum_{p=1}^r\sigma_p(xu_p)v_p^\top$。当输入为 $x=u_p^\top$ 时，$xB=\sigma_p v_p^\top$，长度为 $\sigma_p$。因此，取 $U_B^i=[u_1,\ldots,u_i]$，其列空间就是 $B$ 的前 $i$ 个左奇异向量张成的输入子空间。</p>
+<p>设 $U=[u_1,\ldots,u_i]\in\mathbb R^{d\times i}$、$V=[v_1,\ldots,v_j]\in\mathbb R^{d\times j}$ 分别是两个子空间的正交归一基。由于 $VV^\top$ 是到 $\operatorname{Col}(V)$ 的正交投影，</p>
+<p>$$
+\begin{aligned}
+|U^\top V|<em>F^2
+&amp;=\sum</em>{p=1}^{i}\sum_{q=1}^{j}(u_p^\top v_q)^2\
+&amp;=\sum_{p=1}^{i}|VV^\top u_p|<em>2^2
+=\sum</em>{p=1}^{i}|\operatorname{Proj}_{\operatorname{Col}(V)}u_p|_2^2.
+\end{aligned}
+$$</p>
+<p>用较小的维数归一化，得到子空间相似度</p>
+<p>$$
+\phi(U,V)=\frac{|U^\top V|_F^2}{\min(i,j)}\in[0,1].
+$$</p>
+<p>$\phi=0$ 表示两个子空间正交；$\phi=1$ 表示较小的子空间完全包含在较大的子空间中。</p>
+<p>论文比较 $r=8$ 与 $r=64$ 时的两次训练，两次训练使用同一个下游任务。实验中，最大的奇异值所对应的方向重叠最明显，其余方向的重叠较弱。这说明高秩 LoRA 虽能表示更多更新，但对该任务有用的方向可能只有少数几个。</p>
+<h2>参考文献</h2>
+<ol>
+<li>Edward J. Hu 等. <a href="https://arxiv.org/abs/2106.09685">LoRA: Low-Rank Adaptation of Large Language Models</a>. ICLR 2022.</li>
+<li>苏剑林. <a href="https://kexue.fm/archives/9590">梯度视角下的LoRA：简介、分析、猜测及推广</a>. 科学空间，2023 年 4 月 17 日。</li>
+</ol>
+]]></content>
+    <author>
+      <name>nikonikoni</name>
+    </author>
+    <category term="LLM"></category>
   </entry>
   <entry>
     <title>LLM中的提示词压缩工程</title>
