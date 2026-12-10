@@ -2,7 +2,7 @@
 title: 从零开始的PEFT（一）——LoRA
 image: /assets/post-card/post-card-26-v20260818.jpg
 cardImagePosition: center 25%
-published: 2026-12-8
+published: 2026-12-08
 description: 从全参数微调出发，推导 LoRA 的低秩更新与梯度计算，并分析低秩矩阵的子空间。
 tags:
   - LLM
