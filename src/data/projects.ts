@@ -6,7 +6,6 @@ export interface Project {
 	title: string;
 	description: string;
 	descriptionEn?: string;
-	relatedCategory?: string;
 	image: string;
 	category: "web" | "mobile" | "desktop" | "other";
 	techStack: string[];
@@ -55,7 +54,6 @@ export const projectsData: Project[] = [
 		id: "nanogpt",
 		descriptionEn:
 			"A PyTorch study of GPT language models, from training to text generation.",
-		relatedCategory: "LLM",
 		title: "nanoGPT",
 		description:
 			"基于 PyTorch 实现的 GPT 语言模型学习项目，包含模型训练与文本生成。",

@@ -1,6 +1,7 @@
 ---
 import { Image } from "astro:assets";
 import UiText from "@components/UiText.astro";
+import validationLoss from "../../docs/images/nanogpt-moe-validation-loss.png";
 import preview from "../../docs/images/nikonikoni-home.png";
 import { siteConfig } from "../config";
 import {
@@ -12,7 +13,6 @@ import {
 import I18nKey from "../i18n/i18nKey";
 import { uiI18n } from "../i18n/translation";
 import MainGridLayout from "../layouts/MainGridLayout.astro";
-import { getCategoryUrl } from "../utils/url-utils";
 
 // 检查项目页面是否启用
 if (!siteConfig.featurePages.projects) {
@@ -80,10 +80,8 @@ const projects: {
 				{featuredProjects.map(project=>(
 					<article id={project.id}>
 						{project.id==="nikonikoni-blog" ? <Image class="preview" src={preview} width={820} alt="nikonikoni_blog" format="webp" /> :
-							project.id==="nanogpt" ? <div class="preview model" aria-hidden="true">
-								<small>nanoGPT / PyTorch</small>
-								<code>tokens → embedding<br />↓<br />transformer × N<br />↓<br />logits → next token</code>
-							</div> : project.image && <img class="preview" src={project.image} loading="lazy" alt={project.title}/>}
+							project.id==="nanogpt" ? <Image class="preview chart" src={validationLoss} width={1296} alt="nanoGPT · WikiText-103 MoE 验证损失曲线 / Validation loss by training budget and time" format="webp" quality={92} /> :
+							project.image && <img class="preview" src={project.image} loading="lazy" alt={project.title}/>}
 						<div class="copy">
 							<div class="flex items-center justify-between gap-2">
 								<h3 class="text-xl font-bold">{project.title}</h3>
@@ -94,7 +92,6 @@ const projects: {
 							<div class="links">
 								{project.sourceCode && <a href={project.sourceCode} target="_blank" rel="noreferrer">GitHub ↗</a>}
 								{project.visitUrl && <a href={project.visitUrl}><UiText {...uiI18n(I18nKey.projectsVisit)} /> ↗</a>}
-								{project.relatedCategory && <a href={getCategoryUrl(project.relatedCategory)}><UiText zh="相关笔记" en="Related posts" /> →</a>}
 							</div>
 						</div>
 					</article>
@@ -130,8 +127,7 @@ const projects: {
 	h2 { margin:2.25rem 0 1rem; font-size:1.5rem; font-weight:bold; }
 	article { display:flex; flex-direction:column; border:1px solid var(--line-divider); border-radius:1rem; overflow:hidden; scroll-margin-top:6rem; }
 	.preview { width:100%; height:13rem; object-fit:cover; object-position:top; }
-	.model { background:var(--btn-plain-bg-hover); display:grid; place-content:center; text-align:center; gap:.6rem; }
-	.model code { font-size:.92rem; }
+	.chart { object-fit:contain; object-position:center; padding:.75rem; background:white; }
 	.copy { padding:1.25rem; flex:1; display:flex; flex-direction:column; gap:.65rem; }
 	.links { margin-top:auto; padding-top:.75rem; }
 	.row { border-top:1px solid var(--line-divider); padding:1rem 0; }
