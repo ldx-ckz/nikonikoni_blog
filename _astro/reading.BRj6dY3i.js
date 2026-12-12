@@ -1,0 +1,1 @@
+const r="nikonikoni:read:";function n(t){try{const e=JSON.parse(localStorage.getItem(r+t)||"null");return e?.progress>0&&e.progress<=1&&typeof e.heading=="string"?e:null}catch{return null}}function o(t,e){try{e?localStorage.setItem(r+t,JSON.stringify(e)):localStorage.removeItem(r+t)}catch{}}export{n as g,o as s};

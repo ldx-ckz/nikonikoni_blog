@@ -1,0 +1,1 @@
+import{o as r,a as t,i}from"./lifecycle.CVLo81jE.js";import{a5 as s,a6 as p,a as m,p as f,b as l}from"./template.BLbbnTIX.js";import{i as c}from"./if.CAIxS4Ot.js";/* empty css                        */function h(a,e){l(e,!1),r(()=>{}),t(()=>{console.log("Pio Svelte component destroyed (keeping instance alive)")}),i();var o=s(),n=p(o);c(n,d=>{}),m(a,o),f()}export{h as default};
