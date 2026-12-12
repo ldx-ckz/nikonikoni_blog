@@ -1,0 +1,69 @@
+---
+import UiText from "./UiText.astro";
+
+interface Props {
+	postId?: string;
+	posts?: { id: string; href: string; title: string }[];
+}
+const { postId, posts } = Astro.props;
+---
+<reading-history hidden data-id={postId} data-pagefind-ignore>
+	{postId ? <progress max="1" aria-label="阅读进度 / Reading progress" /> : (
+		<>
+			<div class="flex justify-between gap-3 text-sm">
+				<strong><UiText zh="继续阅读" en="Continue reading" /></strong>
+				<button type="button"><UiText zh="清除阅读记录" en="Clear history" /></button>
+			</div>
+			{posts?.map(post => <a hidden data-post={post.id} href={post.href + "?resume=1"}>{post.title}<span /></a>)}
+		</>
+	)}
+</reading-history>
+<script>
+	import { getPlace, savePlace } from "../utils/reading";
+	class ReadingHistory extends HTMLElement {
+		connectedCallback() {
+			const refresh = () => {
+				if (this.dataset.id) {
+					const value = getPlace(this.dataset.id)?.progress || 0;
+					this.hidden = !value;
+					this.querySelector("progress")!.value = value;
+					return;
+				}
+				const links = Array.from(this.querySelectorAll<HTMLAnchorElement>("a"));
+				const rows = links.map(link => ({link, place: getPlace(link.dataset.post!)}))
+					.sort((a,b) => (b.place?.time || 0) - (a.place?.time || 0));
+				let count = 0;
+				for (const {link,place} of rows) {
+					link.hidden = !place || place.progress >= .99 || count >= 3;
+					if (!link.hidden && place) {
+						count++;
+						link.querySelector("span")!.textContent = Math.round(place.progress*100)+"%";
+						this.append(link);
+					}
+				}
+				this.hidden = !rows.some(row => row.place);
+				this.querySelector("strong")!.hidden = count === 0;
+				this.querySelector("button")!.onclick = () => {
+					for (const link of links) savePlace(link.dataset.post!,null);
+					this.hidden = true;
+				};
+			};
+			refresh();
+			window.addEventListener("pageshow",refresh);
+			this.cleanup = () => window.removeEventListener("pageshow",refresh);
+		}
+		private cleanup?: () => void;
+		disconnectedCallback(){ this.cleanup?.(); }
+	}
+	if (!customElements.get("reading-history")) customElements.define("reading-history",ReadingHistory);
+</script>
+<style>
+	reading-history:not([hidden]) { display:block; }
+	reading-history:not([data-id]) { margin-top:1.4rem; padding-top:1rem; border-top:1px solid var(--line-divider); }
+	progress { appearance:none; position:absolute; z-index:21; inset:auto 0 0; width:100%; height:3px; accent-color:var(--primary); pointer-events:none; }
+	progress::-webkit-progress-bar { background:transparent; }
+	progress::-webkit-progress-value { background:var(--primary); }
+	a:not([hidden]) { display:flex; justify-content:space-between; gap:1rem; padding:.6rem 0; }
+	button, a span { color:var(--primary); }
+	a:hover, button:hover { text-decoration:underline; }
+</style>

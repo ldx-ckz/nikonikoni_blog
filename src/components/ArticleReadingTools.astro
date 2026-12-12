@@ -1,10 +1,39 @@
 ---
+import { Icon } from "astro-icon/components";
+import UiText from "./UiText.astro";
+
+interface Props {
+	postId: string;
+}
+
 import ArticleSearch from "./ArticleSearch.astro";
 ---
 
 <!-- The top layer keeps controls fixed while Swup transforms the article. -->
-<article-reading-tools popover="manual" data-pagefind-ignore>
-    <ArticleSearch />
+<article-reading-tools data-id={Astro.props.postId} popover="manual" data-pagefind-ignore>
+    <div class="reader-dock">
+        <ArticleSearch />
+        <button type="button" popovertarget="reading-settings" aria-label="排版 / Typography" title="排版 / Typography">Aa</button>
+        <button type="button" data-focus aria-label="专注阅读 / Focus mode" title="专注阅读 / Focus mode" aria-pressed="false">
+            <Icon name="material-symbols:chrome-reader-mode-outline-rounded" />
+        </button>
+    </div>
+    <section id="reading-settings" popover>
+        <strong><UiText zh="阅读设置" en="Reading preferences" /></strong>
+        <label><UiText zh="字号" en="Font size" /><input type="range" name="size" min="15" max="24" value="17" /><output /></label>
+        <label><UiText zh="行距" en="Line height" /><input type="range" name="line" min="1.5" max="2.4" step=".1" value="1.9" /><output /></label>
+        <label class="wide-only"><UiText zh="宽度" en="Width" /><input type="range" name="width" min="44" max="64" step="2" value="54" /><output /></label>
+        <button type="button" data-reset><UiText zh="恢复默认" en="Reset" /></button>
+        <button type="button" popovertarget="reading-settings" popovertargetaction="hide"><UiText zh="完成" en="Done" /></button>
+    </section>
+    <div class="resume" hidden>
+        <span></span>
+        <button type="button" data-resume><UiText zh="继续阅读" en="Resume" /></button>
+        <button type="button" data-restart><UiText zh="从头开始" en="Start over" /></button>
+    </div>
+    <div data-preview hidden role="region" aria-label="预览 / Preview">
+        <p></p><button type="button" data-latex hidden>复制 LaTeX</button>
+    </div>
     <div class="article-scrollbar" role="scrollbar" tabindex="0"
         aria-label="正文滚动 / Scroll article" aria-controls="post-container"
         aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -13,12 +42,16 @@ import ArticleSearch from "./ArticleSearch.astro";
 </article-reading-tools>
 
 <script>
+    import { setupReader } from "../utils/setup-reader";
+    import { setupStudyTools } from "../utils/study-tools";
     class ArticleReadingTools extends HTMLElement {
         private cleanup?: () => void;
 
         connectedCallback() {
             const controller = new AbortController();
             const options = { signal: controller.signal };
+            const disposeReader = setupReader(this, controller.signal);
+            setupStudyTools(this,controller.signal);
             const rail = this.querySelector<HTMLElement>(".article-scrollbar")!;
             const thumb = this.querySelector<HTMLElement>(".article-scroll-thumb")!;
             let frame = 0;
@@ -92,6 +125,7 @@ import ArticleSearch from "./ArticleSearch.astro";
                 update();
             });
             this.cleanup = () => {
+                disposeReader();
                 controller.abort();
                 observer.disconnect();
                 cancelAnimationFrame(frame);
@@ -105,6 +139,29 @@ import ArticleSearch from "./ArticleSearch.astro";
 </script>
 
 <style>
+    [data-preview] { position:fixed; width:max-content; max-width:min(26rem,92vw); max-height:40vh; overflow:auto; padding:.85rem 1rem; background:var(--card-bg); color:inherit; box-shadow:0 6px 30px #0002; border-radius:.85rem; border:1px solid var(--line-divider); font-size:.9rem; overflow-wrap:anywhere; }
+    [data-latex] { color:var(--primary); margin-top:.4rem; padding:.3rem 0; font-weight:bold; }
+    :global(.markdown-content .katex:has(annotation)) { cursor:pointer; }
+    :global(.markdown-content .katex:focus-visible) { outline:2px solid var(--primary); }
+    .reader-dock { display:grid; gap:.55rem; position:fixed; left:max(.5rem,calc(var(--article-left,23vw) - 3.75rem)); top:max(43vh,var(--article-title-top,100vh)); }
+    .reader-dock > button { display:grid; place-items:center; width:2.75rem; height:2.75rem; border-radius:.6rem; background:var(--card-bg); color:var(--primary); border:1px solid var(--primary); font-size:1.2rem; }
+    .reader-dock > button:is(:hover,[aria-pressed=true]) { color:var(--card-bg); background:var(--primary); }
+    #reading-settings,.resume { position:fixed; inset: auto; padding:1rem; color:inherit; background:var(--card-bg); border:1px solid var(--line-divider); border-radius:1rem; box-shadow:0 6px 32px #0002; }
+    #reading-settings { top:50%; left:50%; transform:translate(-50%,-50%); width:min(21rem,94vw); margin:0; }
+    #reading-settings label { display:grid; align-items:center; grid-template-columns:6rem 1fr 3.25rem; gap:.5rem; margin:.85rem 0; font-size:.9rem; }
+    #reading-settings input { width:100%; accent-color:var(--primary); }
+    #reading-settings button,.resume button { padding:.5rem .65rem; border-radius:.6rem; color:var(--primary); background:var(--btn-plain-bg-hover); }
+    .resume:not([hidden]) { display:flex; align-items:center; gap:.65rem; left:50%; bottom:5rem; transform:translateX(-50%); font-size:.9rem; width:max-content; max-width:95vw; }
+    .resume > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
+    :global(body:has(.post-main-grid).reading-focus #banner-wrapper), :global(body.reading-focus #post-cover) { display:none !important; }
+    :global(html body.reading-focus #swup-page-layout.nonhome-main:has(.post-main-grid)) { top:5.5rem !important; }
+    :global(body.reading-focus #post-container *) { animation:none !important; transition:none !important; }
+    :global(body.reading-focus #post-container .onload-animation) { opacity:1 !important; transform:none !important; }
+    :global(#post-container .markdown-content) { font-size:var(--reading-size,1rem); line-height:var(--reading-line,1.85); }
+    @media(max-width:1023px){
+        .reader-dock { left:.5rem; top:auto; bottom:max(1rem,env(safe-area-inset-bottom)); grid-auto-flow:column; }
+        #reading-settings label.wide-only { display:none; }
+    }
     article-reading-tools { position: fixed; inset: 0 auto auto 0; width: 0; height: 0; margin: 0; padding: 0; border: 0; overflow: visible; background: transparent; color: inherit; }
     .article-scrollbar { position: fixed; width: 10px; border-radius: 10px; background: rgb(128 128 128 / 12%); touch-action: none; cursor: pointer; }
     .article-scrollbar[hidden] { display: none; }

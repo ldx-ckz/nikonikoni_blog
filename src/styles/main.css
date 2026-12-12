@@ -12,7 +12,7 @@
 /* 英文字体 */
 @font-face {
   font-family: 'ZenMaruGothic-Medium';
-  src: url('/assets/font/ZenMaruGothic-Medium.woff2') format('woff2');
+  src: url('/assets/font/ZenMaruGothic-Medium.woff2') format('woff2'), url('/assets/font/ZenMaruGothic-Medium.ttf') format('truetype');
   font-weight: 500;
   font-display: swap;
 }
@@ -22,7 +22,7 @@
 /* 中日韩字体 */
 @font-face {
 	font-family: "风雨家书体";
-	src: url("/assets/font/风雨家书体.ttf") format("truetype");
+	src: url("/assets/font/风雨家书体.woff2") format("woff2"), url("/assets/font/风雨家书体.ttf") format("truetype");
 	font-style: normal;
 	font-weight: 400;
 	font-display: swap;

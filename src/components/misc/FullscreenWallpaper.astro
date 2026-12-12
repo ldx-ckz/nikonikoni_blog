@@ -1,7 +1,7 @@
 ---
-import { Image } from "astro:assets";
 import { siteConfig } from "../../config";
 import type { FullscreenWallpaperConfig } from "../../types/config";
+import BannerCarousel from "../BannerCarousel.astro";
 
 interface Props {
 	config: FullscreenWallpaperConfig;
@@ -83,20 +83,6 @@ const position = config.position || "center";
 const zIndex = config.zIndex || -1;
 const opacity = config.opacity || 0.8;
 const blur = config.blur || 0;
-
-// 生成位置类名
-const getPositionClass = (pos: string) => {
-	switch (pos) {
-		case "top":
-			return "object-top";
-		case "bottom":
-			return "object-bottom";
-		default:
-			return "object-center";
-	}
-};
-
-const positionClass = getPositionClass(position);
 ---
 
 <div 
@@ -104,7 +90,7 @@ const positionClass = getPositionClass(position);
 		"fixed inset-0 w-full h-full overflow-hidden pointer-events-none",
 		className
 	]}
-	style={`z-index: ${zIndex}; opacity: ${opacity};`}
+	style={`z-index: ${zIndex}; opacity: ${opacity}; filter: blur(${blur}px);`}
 	data-fullscreen-wallpaper
 >
 <script is:inline>
@@ -117,120 +103,6 @@ const positionClass = getPositionClass(position);
 	}
 })();
 </script>
-	<!-- 桌面端壁纸 -->
-	{hasDesktopImages && (
-		<div class="hidden lg:block w-full h-full relative">
-			{imageSources.desktop.map((src, index) => {
-				const isLocal = !src.startsWith("http");
-				const imageClass = `absolute inset-0 w-full h-full object-cover transition-opacity duration-1000 ${positionClass}`;
-				
-				if (isLocal) {
-					// 对于本地图片，使用img标签而不是Image组件
-					return (
-						<img
-							src={src}
-							alt={`Desktop wallpaper ${index + 1}`}
-							class={imageClass}
-							data-carousel-item={isCarouselEnabled ? index : undefined}
-							style={blur > 0 ? `filter: blur(${blur}px);` : undefined}
-						/>
-					);
-				} else {
-					return (
-						<img
-							src={src}
-							alt={`Desktop wallpaper ${index + 1}`}
-							class={imageClass}
-							data-carousel-item={isCarouselEnabled ? index : undefined}
-							style={blur > 0 ? `filter: blur(${blur}px);` : undefined}
-						/>
-					);
-				}
-			})}
-		</div>
-	)}
-
-	<!-- 移动端壁纸 -->
-	{hasMobileImages && (
-		<div class="block lg:hidden w-full h-full relative">
-			{imageSources.mobile.map((src, index) => {
-				const isLocal = !src.startsWith("http");
-				const imageClass = `absolute inset-0 w-full h-full object-cover transition-opacity duration-1000 ${positionClass}`;
-				
-				if (isLocal) {
-					// 对于本地图片，使用img标签而不是Image组件
-					return (
-						<img
-							src={src}
-							alt={`Mobile wallpaper ${index + 1}`}
-							class={imageClass}
-							data-carousel-item={isCarouselEnabled ? index : undefined}
-							style={blur > 0 ? `filter: blur(${blur}px);` : undefined}
-						/>
-					);
-				} else {
-					return (
-						<img
-							src={src}
-							alt={`Mobile wallpaper ${index + 1}`}
-							class={imageClass}
-							data-carousel-item={isCarouselEnabled ? index : undefined}
-							style={blur > 0 ? `filter: blur(${blur}px);` : undefined}
-						/>
-					);
-				}
-			})}
-		</div>
-	)}
+	<BannerCarousel desktop={imageSources.desktop} mobile={imageSources.mobile}
+		deferred interval={isCarouselEnabled ? carouselInterval : 0} position={position} />
 </div>
-
-{isCarouselEnabled && (
-	<script define:vars={{ carouselInterval }}>
-		// 全屏壁纸轮播逻辑
-		function initFullscreenWallpaperCarousel() {
-			const wallpaperContainer = document.querySelector('[data-fullscreen-wallpaper]');
-			if (!wallpaperContainer) return;
-
-			const desktopItems = wallpaperContainer.querySelectorAll('.hidden.lg\\:block [data-carousel-item]');
-			const mobileItems = wallpaperContainer.querySelectorAll('.block.lg\\:hidden [data-carousel-item]');
-
-			function startCarousel(items) {
-				if (items.length <= 1) return;
-
-				let currentIndex = 0;
-				
-				// 初始化：显示第一张，隐藏其他
-				items.forEach((item, index) => {
-					item.style.opacity = index === 0 ? '1' : '0';
-				});
-
-				// 开始轮播
-				setInterval(() => {
-					// 隐藏当前图片
-					items[currentIndex].style.opacity = '0';
-					
-					// 切换到下一张
-					currentIndex = (currentIndex + 1) % items.length;
-					
-					// 显示下一张图片
-					items[currentIndex].style.opacity = '1';
-				}, carouselInterval * 1000);
-			}
-
-			// 分别为桌面端和移动端启动轮播
-			if (desktopItems.length > 0) {
-				startCarousel(desktopItems);
-			}
-			if (mobileItems.length > 0) {
-				startCarousel(mobileItems);
-			}
-		}
-
-		// 页面加载完成后初始化轮播
-		if (document.readyState === 'loading') {
-			document.addEventListener('DOMContentLoaded', initFullscreenWallpaperCarousel);
-		} else {
-			initFullscreenWallpaperCarousel();
-		}
-	</script>
-)}

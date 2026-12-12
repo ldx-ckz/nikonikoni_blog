@@ -1,8 +1,10 @@
 ---
 import { type CollectionEntry, render } from "astro:content";
 import { Icon } from "astro-icon/components";
+import { illustrations } from "../utils/illustrations";
 import { getFileDirFromPath, getPostUrl, getTagUrl } from "../utils/url-utils";
 import ImageWrapper from "./misc/ImageWrapper.astro";
+import ReadingHistory from "./ReadingHistory.astro";
 import UiText from "./UiText.astro";
 
 interface Props {
@@ -12,45 +14,9 @@ interface Props {
 
 const { entry, index } = Astro.props;
 const { remarkPluginFrontmatter } = await render(entry);
-const fallbackCovers = [
-	"/assets/post-card/post-card-01-v20260818.jpg",
-	"/assets/post-card/post-card-02-v20260818.jpg",
-	"/assets/post-card/post-card-03-v20260818.jpg",
-	"/assets/post-card/post-card-04-v20260818.png",
-	"/assets/post-card/post-card-05-v20260818.png",
-	"/assets/post-card/post-card-06-v20260818.png",
-	"/assets/post-card/post-card-07-v20260818.jpg",
-	"/assets/post-card/post-card-08-v20260818.png",
-	"/assets/post-card/post-card-09-v20260818.jpg",
-	"/assets/post-card/post-card-10-v20260818.jpg",
-	"/assets/post-card/post-card-11-v20260818.jpg",
-	"/assets/post-card/post-card-12-v20260818.jpg",
-	"/assets/post-card/post-card-13-v20260818.jpg",
-	"/assets/post-card/post-card-14-v20260818.jpg",
-	"/assets/post-card/post-card-15-v20260818.png",
-	"/assets/post-card/post-card-16-v20260818.jpg",
-	"/assets/post-card/post-card-17-v20260818.png",
-	"/assets/post-card/post-card-18-v20260818.png",
-	"/assets/post-card/post-card-19-v20260818.jpg",
-	"/assets/post-card/post-card-19-v20260818.png",
-	"/assets/post-card/post-card-20-v20260818.jpg",
-	"/assets/post-card/post-card-21-v20260818.jpg",
-	"/assets/post-card/post-card-22-v20260818.jpg",
-	"/assets/post-card/post-card-23-v20260818.jpg",
-	"/assets/post-card/post-card-24-v20260818.jpg",
-	"/assets/post-card/post-card-25-v20260818.jpg",
-	"/assets/post-card/post-card-26-v20260818.jpg",
-	"/assets/post-card/post-card-27-v20260819.jpg",
-	"/assets/post-card/post-card-28-v20260819.jpg",
-	"/assets/post-card/post-card-29-v20260819.jpg",
-	"/assets/post-card/post-card-30-v20260819.jpg",
-	"/assets/post-card/post-card-31-v20260819.jpg",
-	"/assets/post-card/post-card-32-v20260819.jpg",
-	"/assets/post-card/post-card-33-v20260819.jpg",
-	"/assets/post-card/post-card-34-v20260819.jpg",
-	"/assets/post-card/post-card-35-v20260819.jpg",
-	"/assets/post-card/post-card-36-v20260819.jpg",
-];
+const fallbackCovers = illustrations
+	.filter((item) => item.folder === "post-card")
+	.map((item) => item.src);
 const cover = entry.data.image || fallbackCovers[index % fallbackCovers.length];
 const excerpt = entry.data.description || remarkPluginFrontmatter.excerpt;
 const readingMinutes = Number(remarkPluginFrontmatter.minutes || 1);
@@ -108,6 +74,7 @@ const postUrl = getPostUrl(entry);
 			))}
 		</div>
 	</div>
+	<ReadingHistory postId={entry.id} />
 </article>
 
 <style>

@@ -4,6 +4,7 @@ import tailwind from "@astrojs/tailwind";
 import { pluginCollapsibleSections } from "@expressive-code/plugin-collapsible-sections";
 import { pluginLineNumbers } from "@expressive-code/plugin-line-numbers";
 import swup from "@swup/astro";
+import { toString } from "mdast-util-to-string";
 import { defineConfig } from "astro/config";
 import expressiveCode from "astro-expressive-code";
 import icon from "astro-icon";
@@ -14,6 +15,7 @@ import rehypeSlug from "rehype-slug";
 import remarkDirective from "remark-directive"; /* Handle directives */
 import remarkMath from "remark-math";
 import remarkSectionize from "remark-sectionize";
+import { buildIllustrations } from "./scripts/illustrations.mjs";
 import { expressiveCodeConfig, siteConfig } from "./src/config.ts";
 import { pluginCustomCopyButton } from "./src/plugins/expressive-code/custom-copy-button.js";
 import { pluginLanguageBadge } from "./src/plugins/expressive-code/language-badge.ts";
@@ -33,6 +35,7 @@ export default defineConfig({
 	base: "/",
 	trailingSlash: "always",
 	integrations: [
+		{ name: "blog-illustrations", hooks: { "astro:build:done": buildIllustrations } },
 		tailwind({
 			nesting: true,
 		}),
@@ -135,6 +138,15 @@ export default defineConfig({
 			remarkObsidianCallouts,
 			remarkLabeledCallouts,
 			remarkDirective,
+			// Keep the Markdown source intact; the article header supplies its H1.
+			() => (tree, file) => {
+				const first = tree.children[0];
+				const data = file.data.astro.frontmatter;
+				if (first?.type === "heading" && first.depth === 1 && toString(first).trim() === data.title) {
+					// Retain its original slug for incoming links.
+					data.articleTitleHeading = true;
+				}
+			},
 			remarkSectionize,
 			parseDirectiveNode,
 			remarkMermaid,
@@ -142,6 +154,16 @@ export default defineConfig({
 		rehypePlugins: [
 			rehypeKatex,
 			rehypeSlug,
+			() => (tree, file) => {
+				const data = file.data.astro.frontmatter;
+				if (!data.articleTitleHeading) return;
+				const section = tree.children.find(node => node.tagName === "section");
+				const nodes = section?.children ?? tree.children;
+				const index = nodes.findIndex(node => node.tagName === "h1");
+				if (index < 0) return;
+				data.articleTitleAnchor = nodes[index].properties.id;
+				nodes.splice(index, 1);
+			},
 			rehypeMermaid,
 			[
 				rehypeComponents,

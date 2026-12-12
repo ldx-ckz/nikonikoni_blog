@@ -12,6 +12,7 @@ interface Props {
 }
 
 import { Image } from "astro:assets";
+import { artwork, coverSources } from "../../utils/illustrations";
 import { url } from "../../utils/url-utils";
 
 const {
@@ -52,13 +53,15 @@ if (isLocal) {
 	img = await file();
 }
 
+const sources = coverSources(src);
+const sizes = "(max-width: 767px) 100vw, (max-width: 1023px) 92vw, 44vw";
 const imageClass = "w-full h-full object-cover";
 const imageStyle = `object-position: ${position}`;
 ---
 <div id={id} class:list={[className, 'overflow-hidden relative']}>
     <div class="transition absolute inset-0 dark:bg-black/10 bg-opacity-50 pointer-events-none"></div>
     {blurShadow && isLocal && img && <Image src={img} alt="" aria-hidden="true" class={`${imageClass} post-cover-blur-image`} style={imageStyle}/>}
-    {blurShadow && !isLocal && <img src={isPublic ? url(src) : src} alt="" aria-hidden="true" class={`${imageClass} post-cover-blur-image`} style={imageStyle}/>}
+    {blurShadow && !isLocal && <img src={artwork(src, 480)} loading="lazy" decoding="async" alt="" aria-hidden="true" class={`${imageClass} post-cover-blur-image`} style={imageStyle}/>}
     {isLocal && img && <Image src={img} alt={alt || ""} class={imageClass} style={imageStyle}/>}
-    {!isLocal && <img src={isPublic ? url(src) : src} alt={alt || ""} class={imageClass} style={imageStyle}/>}
+    {!isLocal && <img src={sources ? artwork(src, 960) : isPublic ? url(src) : src} srcset={sources} sizes={sources ? sizes : undefined} loading={blurShadow ? "eager" : "lazy"} decoding="async" alt={alt || ""} class={imageClass} style={imageStyle}/>}
 </div>

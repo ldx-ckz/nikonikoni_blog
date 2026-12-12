@@ -1,0 +1,89 @@
+---
+import UiText from "../components/UiText.astro";
+import MainGridLayout from "../layouts/MainGridLayout.astro";
+import { artwork, illustrations } from "../utils/illustrations";
+
+const filters = [
+	{ key: "all", zh: "全部", en: "All" },
+	{ key: "desktop-banner", zh: "桌面横幅", en: "Desktop" },
+	{ key: "mobile-banner", zh: "手机横幅", en: "Mobile" },
+	{ key: "post-card", zh: "文章封面", en: "Post covers" },
+];
+---
+<MainGridLayout title="画廊" titleEn="Gallery" hideSidebar standardContentWidth>
+	<art-gallery class="block px-2">
+		<h1 class="text-4xl font-bold"><UiText zh="画廊" en="Gallery" /></h1>
+		<div class="my-6 flex flex-wrap gap-2">
+			{filters.map(filter=><button data-filter={filter.key} aria-pressed={filter.key==="all" ? "true":"false"}>
+				<UiText zh={filter.zh} en={filter.en} />
+				<small>{illustrations.filter(img=>filter.key==="all" || img.folder===filter.key).length}</small>
+			</button>)}
+		</div>
+		<div class="gallery-grid">
+			{illustrations.map(({folder,src},i)=>(
+				<button class="tile" data-folder={folder} data-full={artwork(src,folder==="mobile-banner"?960:folder==="desktop-banner"?2400:1600)}
+					data-original={src} aria-label={`查看插画 / View illustration ${i+1}`}>
+					<img loading="lazy" decoding="async" src={artwork(src,480)} alt="" />
+				</button>
+			))}
+		</div>
+		<dialog aria-label="插画预览 / Artwork preview">
+			<img alt="" />
+			<div class="flex flex-wrap items-center justify-center gap-3">
+				<button data-prev aria-label="上一张 / Previous">←</button>
+				<output aria-live="polite"></output>
+				<button data-next aria-label="下一张 / Next">→</button>
+				<a target="_blank" rel="noreferrer" data-no-swup><UiText zh="原图" en="Original" /> ↗</a>
+				<button data-close aria-label="关闭 / Close">×</button>
+			</div>
+		</dialog>
+	</art-gallery>
+<script>
+	class ArtGallery extends HTMLElement {
+		connectedCallback(){
+			const filters = this.querySelectorAll<HTMLButtonElement>("[data-filter]");
+			const tiles = Array.from(this.querySelectorAll<HTMLButtonElement>(".tile"));
+			const dialog = this.querySelector("dialog")!;
+			let list = tiles;
+			let index = 0;
+			const show = (i:number) => {
+				index = (i+list.length)%list.length;
+				const tile = list[index];
+				dialog.querySelector("img")!.src = tile.dataset.full!;
+				dialog.querySelector("a")!.href = tile.dataset.original!;
+				dialog.querySelector("output")!.value = (index+1)+" / "+list.length;
+				if (!dialog.open) dialog.showModal();
+			};
+			for(const button of filters) button.onclick = () => {
+				for(const filter of filters) filter.setAttribute("aria-pressed",String(button===filter));
+				for(const tile of tiles) tile.hidden = button.dataset.filter!=="all" && button.dataset.filter!==tile.dataset.folder;
+				list = tiles.filter(tile=>!tile.hidden);
+			};
+			for(const tile of tiles) tile.onclick = () => show(list.indexOf(tile));
+			dialog.querySelector<HTMLButtonElement>("[data-prev]")!.onclick = () => show(index-1);
+			dialog.querySelector<HTMLButtonElement>("[data-next]")!.onclick = () => show(index+1);
+			dialog.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => dialog.close();
+			dialog.onkeydown = e => {
+				if(e.key==="ArrowLeft") show(index-1);
+				if(e.key==="ArrowRight") show(index+1);
+			};
+		}
+	}
+	if(!customElements.get("art-gallery")) customElements.define("art-gallery",ArtGallery);
+</script>
+</MainGridLayout>
+<style>
+	.gallery-grid { columns:3; column-gap:1rem; }
+	button,a { min-height:44px; min-width:44px; padding:.55rem .85rem; background:var(--card-bg); border-radius:.85rem; }
+	button[aria-pressed=true],button:hover:not(.tile),a:hover { background:var(--primary); color:white; }
+	small { margin-left:.4rem; opacity:.7; }
+	.tile { cursor:zoom-in; padding:0; overflow:hidden; width:100%; margin-bottom:1rem; vertical-align:top; break-inside:avoid; }
+	.tile img { width:100%; aspect-ratio:16/10; object-fit:cover; transition:transform .35s ease-out; }
+	.tile[data-folder=mobile-banner] img { aspect-ratio:3/4; }
+	.tile:hover img { transform:scale(1.04); }
+	dialog { padding:1rem; width:min(96vw,84rem); border-radius:1rem; background:var(--card-bg); color:inherit; margin:auto; }
+	dialog::backdrop { background:#100b12dc; }
+	dialog img { margin:0 auto 1rem; max-height:72vh; object-fit:contain; }
+	@media(max-width:720px){.gallery-grid{columns:2;column-gap:.65rem}.tile{margin-bottom:.65rem}}
+	@media(prefers-reduced-motion:reduce){.tile:hover img{transform:none}}
+</style>

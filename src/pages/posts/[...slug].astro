@@ -1,7 +1,6 @@
 ---
 import type { CollectionEntry } from "astro:content";
 import { render } from "astro:content";
-import path from "node:path";
 import ArticleReadingTools from "@components/ArticleReadingTools.astro";
 import Comment from "@components/comment/index.astro";
 import License from "@components/misc/License.astro";
@@ -13,9 +12,11 @@ import MainGridLayout from "@layouts/MainGridLayout.astro";
 import { getSortedPosts } from "@utils/content-utils";
 import { getPostPassword } from "@utils/post-passwords";
 import {
-	getDir,
+	getCategoryUrl,
 	getFileDirFromPath,
+	getPostUrl,
 	getPostUrlBySlug,
+	getTagUrl,
 	removeFileExtension,
 } from "@utils/url-utils";
 import { Icon } from "astro-icon/components";
@@ -24,7 +25,7 @@ import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import { licenseConfig } from "src/config";
 import ImageWrapper from "../../components/misc/ImageWrapper.astro";
-import PostMetadata from "../../components/PostMeta.astro";
+import UiText from "../../components/UiText.astro";
 import {
 	commentConfig,
 	pageviewCounterConfig,
@@ -71,9 +72,24 @@ export async function getStaticPaths() {
 }
 
 const { entry } = Astro.props;
-const { Content, headings } = await render(entry);
-
-const { remarkPluginFrontmatter } = await render(entry);
+const { Content, headings, remarkPluginFrontmatter } = await render(entry);
+const categories = entry.data.category ?? [];
+const tags = entry.data.tags.filter(
+	(tag) => !categories.some((name) => name.toLowerCase() === tag.toLowerCase()),
+);
+const related = (await getSortedPosts())
+	.filter((post) => post.id !== entry.id && !post.data.passwordRequired)
+	.map((post) => ({
+		post,
+		score:
+			(post.data.category ?? []).filter((name) => categories.includes(name))
+				.length *
+				2 +
+			post.data.tags.filter((tag) => entry.data.tags.includes(tag)).length,
+	}))
+	.filter((item) => item.score > 0)
+	.sort((a, b) => b.score - a.score)
+	.slice(0, 3);
 
 // 处理加密逻辑。密码仅在构建阶段从本地文件或部署环境变量读取。
 let encryptedContent = "";
@@ -164,7 +180,7 @@ const jsonLd = {
     headings={isPasswordRequired ? [] : headings}
 >
     <script is:inline slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
-    <ArticleReadingTools />
+    <ArticleReadingTools postId={entry.id} />
     <div
         class="flex w-full rounded-[var(--radius-large)] overflow-hidden relative mb-4"
     >
@@ -175,71 +191,31 @@ const jsonLd = {
                 {},
             ]}
         >
-            <!-- word count and reading time -->
-            <div
-                class="flex flex-row text-black/30 dark:text-white/30 gap-5 mb-3 transition onload-animation"
-            >
-                <div class="flex flex-row items-center">
-                    <div
-                        class="transition h-6 w-6 rounded-md bg-black/5 dark:bg-white/10 text-black/50 dark:text-white/50 flex items-center justify-center mr-2"
-                    >
-                        <Icon name="material-symbols:notes-rounded" />
-                    </div>
-                    <div class="text-sm">
-                        {remarkPluginFrontmatter.words}
-                        {" " + i18n(I18nKey.wordsCount)}
-                    </div>
+            {entry.data.image && (
+                <ImageWrapper id="post-cover" src={entry.data.image}
+                    basePath={getFileDirFromPath(entry.filePath || '')}
+                    blurShadow={true} class="post-detail-cover mb-8 rounded-xl banner-container onload-animation" />
+            )}
+            <header class="article-heading">
+                <div class="facts">
+                    <time>{formatDateToYYYYMMDD(entry.data.published)}</time>
+                    {entry.data.updated && entry.data.updated.getTime() !== entry.data.published.getTime() &&
+                        <span><UiText zh="更新于" en="Updated" /> {formatDateToYYYYMMDD(entry.data.updated)}</span>}
+                    <span>{remarkPluginFrontmatter.minutes} <UiText zh="分钟阅读" en="min read" /></span>
+                    <span>{remarkPluginFrontmatter.words} <UiText zh="字" en="words" /></span>
                 </div>
-                <div class="flex flex-row items-center">
-                    <div
-                        class="transition h-6 w-6 rounded-md bg-black/5 dark:bg-white/10 text-black/50 dark:text-white/50 flex items-center justify-center mr-2"
-                    >
-                        <Icon
-                            name="material-symbols:schedule-outline-rounded"
-                        />
-                    </div>
-                    <div class="text-sm">
-                        {remarkPluginFrontmatter.minutes}
-                        {
-                            " " +
-                                i18n(
-                                    remarkPluginFrontmatter.minutes === 1
-                                        ? I18nKey.minuteCount
-                                        : I18nKey.minutesCount,
-                                )
-                        }
-                    </div>
-                </div>
-            </div>
-
-            <!-- title -->
-            <div class="relative onload-animation">
-                <div
-                    data-pagefind-body
-                    data-pagefind-weight="10"
-                    data-pagefind-meta="title"
-                    class="transition w-full block font-bold mb-3
-                    text-3xl md:text-[2.25rem]/[2.75rem]
-                    text-black/90 dark:text-white/90
-                    md:before:w-1 before:h-5 before:rounded-md before:bg-[var(--primary)]
-                    before:absolute before:top-[0.75rem] before:left-[-1.125rem]"
-                >
+                <h1 data-pagefind-body data-pagefind-weight="10" data-pagefind-meta="title"
+                    id={remarkPluginFrontmatter.articleTitleAnchor ?? "article-title"}>
                     {entry.data.title}
-                </div>
-            </div>
-
-            <!-- metadata -->
-            <div class="onload-animation">
-                <PostMetadata
-                    className="mb-5"
-                    published={entry.data.published}
-                    updated={entry.data.updated}
-                    tags={entry.data.tags}
-                    category={entry.data.category || undefined}
-                    id={entry.id}
-                />
+                </h1>
+                {entry.data.description && <p>{entry.data.description}</p>}
+                <div class="details">
+                    <div class="topics">
+                        {categories.map(name => <a href={getCategoryUrl(name)}>{name}</a>)}
+                        {tags.map(tag => <a href={getTagUrl(tag)}># {tag}</a>)}
+                    </div>
                 {(postViewStatsEnabled || twikooStatsEnabled) && (
-                    <div class="post-engagement-stats mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-neutral-500 dark:text-neutral-400">
+                    <div class="post-engagement-stats flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-neutral-500 dark:text-neutral-400">
                         {postViewStatsEnabled && (
                             <div class="flex items-center gap-2">
                                 <Icon name="material-symbols:visibility-outline-rounded" class="text-xl" />
@@ -258,29 +234,9 @@ const jsonLd = {
                         )}
                     </div>
                 )}
-                {
-                    !entry.data.image && (
-                        <div class="mt-4 border-[var(--line-divider)] border-dashed border-b-[1px] mb-5" />
-                    )
-                }
-            </div>
 
-            <!-- always show cover as long as it has one -->
-
-            {
-                entry.data.image && (
-                    <>
-                        <div class="mt-4" />
-                        <ImageWrapper
-                            id="post-cover"
-                            src={entry.data.image}
-                            basePath={getFileDirFromPath(entry.filePath || '')}
-                            blurShadow={true}
-                            class="post-detail-cover mb-8 rounded-xl banner-container onload-animation"
-                        />
-                    </>
-                )
-            }
+                </div>
+            </header>
 
             {
                 isPasswordRequired ? (
@@ -314,6 +270,17 @@ const jsonLd = {
         </div>
     </div>
 
+    {related.length > 0 && (
+        <aside class="related card-base mb-4 rounded-2xl px-6 py-5 md:px-9" data-pagefind-ignore>
+            <h2 class="mb-2 font-bold text-lg"><UiText zh="延伸阅读" en="Related reading" /></h2>
+            {related.map(({post}) => (
+                <a href={getPostUrl(post)}>
+                    <span>{post.data.title}</span>
+                    <span>{post.data.category?.join(" · ")} →</span>
+                </a>
+            ))}
+        </aside>
+    )}
     <!-- 评论 -->
     <Comment post={entry} />
 
@@ -458,6 +425,18 @@ const jsonLd = {
 </MainGridLayout>
 
 <style>
+    .article-heading { position:relative; padding-bottom:1.25rem; margin-bottom:1.75rem; border-bottom:1px solid var(--line-divider); }
+    .article-heading h1 { margin:.8rem 0; font-size:clamp(1.75rem,2.5vw,2.4rem); line-height:1.3; font-weight:800; overflow-wrap:anywhere; scroll-margin-top:6rem; }
+    .article-heading p { line-height:1.8; opacity:.78; }
+    .details,.facts,.topics,.related a { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem 1rem; font-size:.9rem; }
+    .facts { opacity:.7; font-variant-numeric:tabular-nums; }
+    .details,.related a { justify-content:space-between; }
+    .details { margin-top:1rem; }
+    .topics a,.related a:hover { color:var(--primary); }
+    .topics a:hover { text-decoration:underline; }
+    .related a { padding:.75rem 0; border-top:1px solid var(--line-divider); font-size:1rem; }
+    .related a span:last-child { opacity:.65; font-size:.85rem; }
+    :global(#post-cover .post-cover-blur-image) { display:none; }
     @media (min-width: 1024px) {
         :global(#post-cover.post-detail-cover) {
             isolation: isolate;
@@ -477,7 +456,8 @@ const jsonLd = {
             width: 100%;
             height: 100%;
             border-radius: inherit;
-            opacity: 0.62;
+            display: block;
+            opacity: 0.46;
             filter: blur(2.5rem);
             transform: translateX(33.333%) scale(1.04);
             transform-origin: center;

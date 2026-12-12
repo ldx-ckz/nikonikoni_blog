@@ -1,5 +1,7 @@
 ---
+import { Image } from "astro:assets";
 import UiText from "@components/UiText.astro";
+import preview from "../../docs/images/nikonikoni-home.png";
 import { siteConfig } from "../config";
 import {
 	getAllTechStack,
@@ -10,6 +12,7 @@ import {
 import I18nKey from "../i18n/i18nKey";
 import { uiI18n } from "../i18n/translation";
 import MainGridLayout from "../layouts/MainGridLayout.astro";
+import { getCategoryUrl } from "../utils/url-utils";
 
 // 检查项目页面是否启用
 if (!siteConfig.featurePages.projects) {
@@ -23,239 +26,117 @@ const allTechStack = getAllTechStack();
 
 const title = uiI18n(I18nKey.projects);
 const subtitle = uiI18n(I18nKey.projectsSubtitle);
+
+const summary = [
+	[stats.total, I18nKey.projectsTotal],
+	[stats.byStatus.completed, I18nKey.projectsCompleted],
+	[stats.byStatus.inProgress, I18nKey.projectsInProgress],
+	[allTechStack.length, I18nKey.projectsTechStack],
+] as const;
+const status = {
+	completed: I18nKey.projectsCompleted,
+	"in-progress": I18nKey.projectsInProgress,
+	planned: I18nKey.projectsPlanned,
+};
+const projects: {
+	project: (typeof projectsData)[number];
+	stars?: number;
+	language?: string;
+	updated?: string;
+}[] = await Promise.all(
+	projectsData.map(async (project) => {
+		const repo = project.sourceCode?.match(
+			/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/,
+		)?.[1];
+		if (!repo) return { project };
+		try {
+			const response = await fetch("https://api.github.com/repos/" + repo, {
+				signal: AbortSignal.timeout(4000),
+			});
+			if (!response.ok) return { project };
+			const { stargazers_count, language, pushed_at } = await response.json();
+			return {
+				project,
+				stars: stargazers_count,
+				language,
+				updated: pushed_at?.slice(0, 10),
+			};
+		} catch {
+			return { project };
+		}
+	}),
+);
 ---
-
-<MainGridLayout title={title.zh} titleEn={title.en} description={subtitle.zh} hideSidebar={true}>
-  <div class="mx-auto w-full max-w-5xl rounded-[var(--radius-large)] overflow-hidden relative min-h-32">
-    <div class="card-base z-10 px-9 py-6 relative w-full">
-      <!-- 页面标题 -->
-      <div class="flex flex-col items-start justify-center mb-8">
-        <h1 class="text-4xl font-bold text-black/90 dark:text-white/90 mb-2 relative
-                  before:w-1 before:h-8 before:rounded-md before:bg-[var(--primary)]
-                  before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4">
-          <UiText {...title} />
-        </h1>
-        <p class="text-lg text-black/60 dark:text-white/60">
-          <UiText {...subtitle} />
-        </p>
-      </div>
-
-      <!-- 统计信息 -->
-      <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-        <div class="bg-blue-500/10 dark:bg-blue-900/30 rounded-lg p-4 border border-blue-500/20 dark:border-blue-900/30 hover:shadow-lg transition-shadow duration-300">
-          <div class="text-2xl font-bold text-blue-600 dark:text-blue-400">{stats.total}</div>
-          <div class="text-sm text-blue-600/70 dark:text-blue-400/70"><UiText {...uiI18n(I18nKey.projectsTotal)} /></div>
-        </div>
-        <div class="bg-green-500/10 dark:bg-green-900/30 rounded-lg p-4 border border-green-500/20 dark:border-green-900/30 hover:shadow-lg transition-shadow duration-300">
-          <div class="text-2xl font-bold text-green-600 dark:text-green-400">{stats.byStatus.completed}</div>
-          <div class="text-sm text-green-600/70 dark:text-green-400/70"><UiText {...uiI18n(I18nKey.projectsCompleted)} /></div>
-        </div>
-        <div class="bg-yellow-500/10 dark:bg-yellow-900/30 rounded-lg p-4 border border-yellow-500/20 dark:border-yellow-900/30 hover:shadow-lg transition-shadow duration-300">
-          <div class="text-2xl font-bold text-yellow-600 dark:text-yellow-400">{stats.byStatus.inProgress}</div>
-          <div class="text-sm text-yellow-600/70 dark:text-yellow-400/70"><UiText {...uiI18n(I18nKey.projectsInProgress)} /></div>
-        </div>
-        <div class="bg-purple-500/10 dark:bg-purple-900/30 rounded-lg p-4 border border-purple-500/20 dark:border-purple-900/30 hover:shadow-lg transition-shadow duration-300">
-          <div class="text-2xl font-bold text-purple-600 dark:text-purple-400">{allTechStack.length}</div>
-          <div class="text-sm text-purple-600/70 dark:text-purple-400/70"><UiText {...uiI18n(I18nKey.projectsTechStack)} /></div>
-        </div>
-      </div>
-
-      <!-- 特色项目 -->
-      {featuredProjects.length > 0 && (
-        <div class="mb-8">
-          <h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4 relative
-                    before:w-1 before:h-6 before:rounded-md before:bg-[var(--primary)]
-                    before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4">
-            <UiText {...uiI18n(I18nKey.projectsFeatured)} />
-          </h2>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {featuredProjects.map((project) => (
-              <div class="bg-transparent rounded-lg border border-black/10 dark:border-white/10 overflow-hidden hover:shadow-lg transition-shadow duration-300">
-                {project.image && (
-                  <div class="aspect-video overflow-hidden">
-                    <img 
-                      src={project.image} 
-                      alt={project.title}
-                      class="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-                    />
-                  </div>
-                )}
-                <div class="p-6">
-                  <div class="flex items-start justify-between mb-3">
-                    <h3 class="text-xl font-semibold text-black/90 dark:text-white/90">
-                      {project.title}
-                    </h3>
-                    <span class={`px-2 py-1 text-xs rounded-full ${
-                      project.status === 'completed' 
-                        ? 'bg-green-600/20 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                        : project.status === 'in-progress'
-                        ? 'bg-yellow-600/20 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
-                        : 'bg-gray-600/20 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400'
-                    }`}>
-                      <UiText {...uiI18n(project.status === 'completed' ? I18nKey.projectsCompleted :
-                            project.status === 'in-progress' ? I18nKey.projectsInProgress :
-                            I18nKey.projectsPlanned)} />
-                    </span>
-                  </div>
-                  <p class="text-black/60 dark:text-white/60 mb-4 line-clamp-2">
-                    {project.description}
-                  </p>
-                  <div class="flex flex-wrap gap-2 mb-4">
-                    {project.techStack.slice(0, 4).map((tech) => (
-                      <span class="px-2 py-1 text-xs bg-blue-600/20 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 rounded">
-                        {tech}
-                      </span>
-                    ))}
-                    {project.techStack.length > 4 && (
-                      <span class="px-2 py-1 text-xs bg-gray-600/20 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400 rounded">
-                        +{project.techStack.length - 4}
-                      </span>
-                    )}
-                  </div>
-                  <div class="flex flex-wrap gap-2 text-sm">
-                    {project.visitUrl && (
-                      <a 
-                        href={project.visitUrl} 
-                        target="_blank" 
-                        rel="noopener noreferrer"
-                        class="btn-gradient btn-gradient-primary btn-gradient-md"
-                      >
-                        <iconify-icon icon="material-symbols:open-in-new" width="18" height="18"></iconify-icon>
-                        <UiText {...uiI18n(I18nKey.projectsVisit)} />
-                      </a>
-                    )}
-                    {project.sourceCode && (
-                      <a 
-                        href={project.sourceCode} 
-                        target="_blank" 
-                        rel="noopener noreferrer"
-                        class="btn-gradient btn-github btn-gradient-md"
-                      >
-                        <iconify-icon icon="mdi:github" width="18" height="18"></iconify-icon>
-                        <UiText {...uiI18n(I18nKey.projectsGitHub)} />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <!-- 全部项目 -->
-      <section>
-        <h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4 relative
-                  before:w-1 before:h-6 before:rounded-md before:bg-[var(--primary)]
-                  before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4">
-          <UiText {...uiI18n(I18nKey.projectsAll)} />
-          <span class="text-lg font-normal text-black/60 dark:text-white/60 ml-2">
-            ({projectsData.length})
-          </span>
-        </h2>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {projectsData.map((project) => (
-            <div class="bg-transparent rounded-lg border border-black/10 dark:border-white/10 overflow-hidden hover:shadow-lg transition-shadow duration-300">
-              {project.image && (
-                <div class="aspect-video overflow-hidden">
-                  <img
-                    src={project.image}
-                    alt={project.title}
-                    class="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-                  />
-                </div>
-              )}
-              <div class="p-4">
-                <div class="flex items-start justify-between mb-2">
-                  <h3 class="text-lg font-semibold text-black/90 dark:text-white/90 line-clamp-1">
-                    {project.title}
-                  </h3>
-                  <span class={`px-2 py-1 text-xs rounded-full shrink-0 ml-2 ${
-                    project.status === 'completed'
-                      ? 'bg-green-600/20 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                      : project.status === 'in-progress'
-                      ? 'bg-yellow-600/20 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
-                      : 'bg-gray-600/20 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400'
-                  }`}>
-                    <UiText {...uiI18n(project.status === 'completed' ? I18nKey.projectsCompleted :
-                          project.status === 'in-progress' ? I18nKey.projectsInProgress :
-                          I18nKey.projectsPlanned)} />
-                  </span>
-                </div>
-                <p class="text-black/60 dark:text-white/60 mb-3 text-sm line-clamp-2">
-                  {project.description}
-                </p>
-                <div class="flex flex-wrap gap-1 mb-3">
-                  {project.techStack.slice(0, 3).map((tech) => (
-                    <span class="px-2 py-1 text-xs bg-blue-600/20 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 rounded">
-                      {tech}
-                    </span>
-                  ))}
-                  {project.techStack.length > 3 && (
-                    <span class="px-2 py-1 text-xs bg-gray-600/20 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400 rounded">
-                      +{project.techStack.length - 3}
-                    </span>
-                  )}
-                </div>
-                <div class="flex flex-wrap gap-2 text-sm">
-                  {project.visitUrl && (
-                    <a
-                      href={project.visitUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="btn-gradient btn-gradient-primary btn-gradient-md"
-                    >
-                      <iconify-icon icon="material-symbols:open-in-new" width="18" height="18"></iconify-icon>
-                      <UiText {...uiI18n(I18nKey.projectsVisit)} />
-                    </a>
-                  )}
-                  {project.sourceCode && (
-                    <a
-                      href={project.sourceCode}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="btn-gradient btn-github btn-gradient-md"
-                    >
-                      <iconify-icon icon="mdi:github" width="18" height="18"></iconify-icon>
-                      <UiText {...uiI18n(I18nKey.projectsGitHub)} />
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <!-- 技术栈统计 -->
-      <div class="mt-12 pt-8 border-t border-black/10 dark:border-white/10">
-        <h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
-          <UiText {...uiI18n(I18nKey.projectsTechStack)} />
-        </h2>
-        <div class="flex flex-wrap gap-2">
-          {allTechStack.map((tech) => (
-            <span class="px-3 py-1 text-sm bg-gray-600/20 text-gray-700 dark:bg-gray-800 dark:text-gray-300 rounded-full">
-              {tech}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  </div>
+<MainGridLayout title={title.zh} titleEn={title.en} description={subtitle.zh} hideSidebar>
+	<div class="projects card-base mx-auto w-full max-w-5xl rounded-2xl p-6 md:p-9">
+		<h1 class="text-4xl font-bold"><UiText {...title} /></h1>
+		<p class="mt-2 opacity-70"><UiText {...subtitle} /></p>
+		<dl class="summary">{summary.map(([count,key])=>
+			<div><dt><UiText {...uiI18n(key)} /></dt><dd>{count}</dd></div>
+		)}</dl>
+		{featuredProjects.length > 0 && <>
+			<h2><UiText {...uiI18n(I18nKey.projectsFeatured)} /></h2>
+			<div class="grid gap-5 md:grid-cols-2">
+				{featuredProjects.map(project=>(
+					<article id={project.id}>
+						{project.id==="nikonikoni-blog" ? <Image class="preview" src={preview} width={820} alt="nikonikoni_blog" format="webp" /> :
+							project.id==="nanogpt" ? <div class="preview model" aria-hidden="true">
+								<small>nanoGPT / PyTorch</small>
+								<code>tokens → embedding<br />↓<br />transformer × N<br />↓<br />logits → next token</code>
+							</div> : project.image && <img class="preview" src={project.image} loading="lazy" alt={project.title}/>}
+						<div class="copy">
+							<div class="flex items-center justify-between gap-2">
+								<h3 class="text-xl font-bold">{project.title}</h3>
+								<small><UiText {...uiI18n(status[project.status])} /></small>
+							</div>
+							<p><UiText zh={project.description} en={project.descriptionEn || project.description} /></p>
+							<small>{project.techStack.join(" · ")}</small>
+							<div class="links">
+								{project.sourceCode && <a href={project.sourceCode} target="_blank" rel="noreferrer">GitHub ↗</a>}
+								{project.visitUrl && <a href={project.visitUrl}><UiText {...uiI18n(I18nKey.projectsVisit)} /> ↗</a>}
+								{project.relatedCategory && <a href={getCategoryUrl(project.relatedCategory)}><UiText zh="相关笔记" en="Related posts" /> →</a>}
+							</div>
+						</div>
+					</article>
+				))}
+			</div>
+		</>}
+		<h2><UiText zh="全部项目" en="All projects" /> · {projects.length}</h2>
+		{projects.map(({project,stars,language,updated})=>(
+			<div class="row">
+				<div class="flex-1">
+					<strong>{project.title}</strong>
+					<small> · <UiText {...uiI18n(status[project.status])} /></small>
+					{!project.featured && <p><UiText zh={project.description} en={project.descriptionEn || project.description} /></p>}
+					<div class="facts">
+						<span>{language || project.techStack[0]}</span>
+						{stars != null && <span>★ {stars}</span>}
+						{updated && <span><UiText zh="更新于" en="Updated" /> {updated}</span>}
+					</div>
+				</div>
+				{project.visitUrl && <a href={project.visitUrl}><UiText {...uiI18n(I18nKey.projectsVisit)} /> ↗</a>}
+				{project.sourceCode && <a href={project.sourceCode} target="_blank" rel="noreferrer">GitHub ↗</a>}
+			</div>
+		))}
+		<div class="facts mt-5">{allTechStack.join(" · ")}</div>
+	</div>
 </MainGridLayout>
-
 <style>
-  .line-clamp-1 {
-    display: -webkit-box;
-    -webkit-line-clamp: 1;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  
-  .line-clamp-2 {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
+	.summary,.row,.links,.facts { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:center; }
+	.summary { margin:1.5rem 0; padding:1rem; border-radius:1rem; background:var(--btn-plain-bg-hover); display:grid; grid-template-columns:repeat(auto-fit,minmax(7rem,1fr)); }
+	.summary div { display:flex; flex-direction:column-reverse; text-align:center; }
+	.summary dt,.facts,small { font-size:.875rem; opacity:.75; }
+	.summary dd { font-size:1.6rem; font-weight:700; }
+	h2 { margin:2.25rem 0 1rem; font-size:1.5rem; font-weight:bold; }
+	article { display:flex; flex-direction:column; border:1px solid var(--line-divider); border-radius:1rem; overflow:hidden; scroll-margin-top:6rem; }
+	.preview { width:100%; height:13rem; object-fit:cover; object-position:top; }
+	.model { background:var(--btn-plain-bg-hover); display:grid; place-content:center; text-align:center; gap:.6rem; }
+	.model code { font-size:.92rem; }
+	.copy { padding:1.25rem; flex:1; display:flex; flex-direction:column; gap:.65rem; }
+	.links { margin-top:auto; padding-top:.75rem; }
+	.row { border-top:1px solid var(--line-divider); padding:1rem 0; }
+	p { opacity:.8; line-height:1.7; }
+	a { font-weight:bold; color:var(--primary); font-size:.95rem; }
+	a:hover { text-decoration:underline; }
+	@media(max-width:560px){ .row > div { flex-basis:100%; } }
 </style>

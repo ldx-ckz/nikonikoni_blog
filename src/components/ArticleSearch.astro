@@ -83,10 +83,11 @@ import UiText from "./UiText.astro";
 						details = details.parentElement?.closest("details") ?? null;
 					}
 				}
-				matches[active][0].scrollIntoView({ block: "center", inline: "nearest" });
+				const rect = matches[active][0].getBoundingClientRect();
+				window.scrollBy({ top: rect.top - innerHeight / 2, behavior:"instant" });
 				update();
 			};
-			const search = () => {
+			const search = (sectionId?: string) => {
 				clearTimeout(timer);
 				clear();
 				searchedQuery = input.value;
@@ -131,6 +132,12 @@ import UiText from "./UiText.astro";
 						matches.push(...parts);
 					}
 				}
+				if (sectionId) {
+					const heading = document.getElementById(sectionId);
+					const first = heading ? matches.findIndex(([part]) => heading.contains(part) ||
+						(heading.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) : -1;
+					if (first >= 0) active = first - 1;
+				}
 				move(1);
 				update();
 			};
@@ -156,7 +163,7 @@ import UiText from "./UiText.astro";
 				if ((event as InputEvent).isComposing) return;
 				timer = setTimeout(search, 150);
 			}, options);
-			input.addEventListener("compositionend", search, options);
+			input.addEventListener("compositionend", () => search(), options);
 			this.querySelector("form")!.addEventListener("submit", (event) => {
 				event.preventDefault();
 				if (searchedQuery !== input.value) search();
@@ -173,6 +180,29 @@ import UiText from "./UiText.astro";
 				}
 			}, options);
 			document.addEventListener("article:unlocked", () => { if (!panel.hidden) search(); }, options);
+			const locate = () => {
+				if (controller.signal.aborted) return;
+				const params = new URLSearchParams(location.hash.slice(1));
+				const query = params.get("find");
+				if (!query || !body()) return;
+				input.value = query;
+				const anchor = params.get("section") || "";
+				const url = new URL(location.href);
+				url.hash = anchor;
+				history.replaceState(history.state, "", url);
+				search(anchor);
+				if (!matches.length) {
+					const heading = document.getElementById(anchor);
+					if (heading) window.scrollBy({top:heading.getBoundingClientRect().top-110,behavior:"instant"});
+				} else {
+					panel.hidden = false;
+					panel.showPopover();
+					open.setAttribute("aria-expanded","true");
+				}
+			};
+			requestAnimationFrame(() => requestAnimationFrame(locate));
+			window.addEventListener("hashchange", locate, options);
+			document.addEventListener("article:unlocked", locate, options);
 			const language = new MutationObserver(update);
 			language.observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui-lang"] });
 			this.cleanup = () => {
@@ -190,8 +220,7 @@ import UiText from "./UiText.astro";
 
 <style>
 	.article-search { display: block; }
-	.search-open { position: fixed; left: max(.5rem, calc(var(--article-left, 15vw) - 3.75rem)); top: max(50vh, var(--article-title-top, 100vh)); width: 2.75rem; height: 2.75rem; display: grid; place-items: center; padding: 0; background: var(--card-bg); box-shadow: 0 2px 10px #0001; font-size: 1.5rem; }
-	@media (max-width: 1023px) { .search-open { left: .5rem; top: auto; bottom: max(1rem, env(safe-area-inset-bottom)); } }
+	.search-open { width:2.75rem; height:2.75rem; display:grid; place-items:center; padding:0; background:var(--card-bg); font-size:1.5rem; }
 	button { border: 1px solid var(--primary); border-radius: .6rem; padding: .4rem .8rem; color: var(--primary); }
 	button:disabled { opacity: .4; cursor: default; }
 	button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

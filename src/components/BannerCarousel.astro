@@ -1,0 +1,127 @@
+---
+import { siteConfig } from "../config";
+import { artwork } from "../utils/illustrations";
+
+interface Props {
+	desktop: string | string[];
+	mobile: string | string[];
+	deferred?: boolean;
+	interval?: number;
+	position?: string;
+}
+const {
+	desktop,
+	mobile,
+	deferred,
+	interval,
+	position = siteConfig.banner.position,
+} = Astro.props;
+const slides = (items: string | string[], small: boolean) =>
+	[items]
+		.flat()
+		.filter(Boolean)
+		.map((src) => ({
+			src: artwork(src, small ? 960 : 2400),
+			compact: artwork(src, small ? 480 : 1440),
+		}));
+const wide = slides(desktop, false);
+const narrow = slides(mobile, true);
+const { carousel } = siteConfig.banner;
+---
+<blog-banner id={deferred ? undefined : "banner-carousel"} data-deferred={deferred} data-wide={JSON.stringify(wide)} data-narrow={JSON.stringify(narrow)}
+	data-interval={(interval ?? (carousel?.enable ? (carousel.interval || 8) : 0)) * 1000}
+	style={`--position:${position}`} aria-hidden="true">
+	{!deferred && wide[0] && narrow[0] && (
+		<picture>
+			<source media="(max-width: 480px) and (max-resolution: 1dppx)" srcset={narrow[0].compact} />
+			<source media="(max-width: 1023px)" srcset={narrow[0].src} />
+			<source media="(max-width: 1440px) and (max-resolution: 1dppx)" srcset={wide[0].compact} />
+			<img src={wide[0].src} alt="" fetchpriority="high" />
+		</picture>
+	)}
+</blog-banner>
+<script>
+	class BlogBanner extends HTMLElement {
+		connectedCallback() {
+			const desktop = matchMedia("(min-width: 1024px)");
+			const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+			const delay = Number(this.dataset.interval);
+			let visible = false;
+			let paused = false;
+			let index = 0;
+			let timer: number;
+			let sequence = 0;
+			let items: { src: string; compact: string }[];
+			const schedule = () => {
+				clearTimeout(timer);
+				if (visible && !document.hidden && !paused && !reduce.matches && delay && items.length > 1) {
+					timer = window.setTimeout(() => show(index + 1), delay);
+				}
+			};
+			const show = async (i: number) => {
+				if (!items.length) return;
+				const current = ++sequence;
+				index = (i + items.length) % items.length;
+				const image = new Image();
+				image.alt = "";
+				const limit = desktop.matches ? 1440 : 480;
+				image.src = innerWidth <= limit && devicePixelRatio <= 1 ? items[index].compact : items[index].src;
+				try {
+					await image.decode();
+					if (current !== sequence) return;
+					const old = this.firstElementChild;
+					this.append(image);
+					if (old) {
+						old.animate([{opacity: 1}, {opacity: 0}], { duration: reduce.matches ? 0 : 750 })
+							.finished.then(() => old.remove());
+					}
+				} catch { /* Keep the previous illustration on a network error. */ }
+				if (current === sequence) schedule();
+			};
+			const reset = () => {
+				items = JSON.parse((desktop.matches ? this.dataset.wide : this.dataset.narrow) || "[]");
+				if (this.hasAttribute("data-deferred") && !visible) return;
+				if (!delay) show(Math.floor(Math.random() * items.length));
+				else if (sequence || !this.firstElementChild) show(0);
+				schedule();
+			};
+			reset();
+			const observer = new IntersectionObserver(([entry]) => {
+				visible = entry.isIntersecting;
+				if (visible && !this.firstElementChild) show(0);
+				schedule();
+			});
+			observer.observe(this);
+			desktop.addEventListener("change", reset);
+			reduce.addEventListener("change", schedule);
+			document.addEventListener("visibilitychange", schedule);
+			this.onmouseenter = () => { paused = true; schedule(); };
+			this.onmouseleave = () => { paused = false; schedule(); };
+			let start = 0;
+			this.ontouchstart = e => { start = e.touches[0].clientX; paused = true; schedule(); };
+			this.ontouchend = e => {
+				const dx = start - e.changedTouches[0].clientX;
+				paused = false;
+				if (Math.abs(dx) > 50) show(index + Math.sign(dx));
+				else schedule();
+			};
+			this.cleanup = () => {
+				sequence++;
+				clearTimeout(timer);
+				observer.disconnect();
+				desktop.removeEventListener("change", reset);
+				reduce.removeEventListener("change", schedule);
+				document.removeEventListener("visibilitychange", schedule);
+			};
+		}
+		private cleanup?: () => void;
+		disconnectedCallback() { this.cleanup?.(); }
+	}
+	if (!customElements.get("blog-banner")) customElements.define("blog-banner", BlogBanner);
+</script>
+<style>
+	blog-banner { display:block; position:relative; width:100%; height:100%; isolation:isolate; touch-action:pan-y pinch-zoom; }
+	blog-banner :global(img), picture { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:var(--position); }
+	blog-banner > :global(:first-child) { z-index:1; }
+	:global(.dark) blog-banner { filter:brightness(.9); }
+</style>

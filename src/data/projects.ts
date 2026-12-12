@@ -5,6 +5,8 @@ export interface Project {
 	id: string;
 	title: string;
 	description: string;
+	descriptionEn?: string;
+	relatedCategory?: string;
 	image: string;
 	category: "web" | "mobile" | "desktop" | "other";
 	techStack: string[];
@@ -21,6 +23,7 @@ export interface Project {
 export const projectsData: Project[] = [
 	{
 		id: "copy-as-markdown",
+		descriptionEn: "An Edge extension for copying web content as Markdown.",
 		title: "Copy as Markdown",
 		description: "一个可以将网页中的文本复制为markdown格式的Edge插件",
 		image: "",
@@ -34,6 +37,8 @@ export const projectsData: Project[] = [
 	},
 	{
 		id: "nikonikoni-blog",
+		descriptionEn:
+			"A personal Astro blog for study notes, technical projects and everyday life.",
 		title: "nikonikoni_blog",
 		description:
 			"基于 Astro 构建的个人博客，用于记录学习笔记、技术实践与日常生活。",
@@ -48,6 +53,9 @@ export const projectsData: Project[] = [
 	},
 	{
 		id: "nanogpt",
+		descriptionEn:
+			"A PyTorch study of GPT language models, from training to text generation.",
+		relatedCategory: "LLM",
 		title: "nanoGPT",
 		description:
 			"基于 PyTorch 实现的 GPT 语言模型学习项目，包含模型训练与文本生成。",

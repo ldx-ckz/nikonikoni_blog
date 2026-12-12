@@ -38,9 +38,15 @@ src/content/ + src/data/ + public/
 
 ## 首页与内容分区
 
-首页由 `HomeDashboard.astro` 汇总内容统计和文章活动。`/blog/[section]/` 根据文章分类提供 Notes、Technical、Daily Life 分区；分类、标签、归档和站点地图提供横向浏览入口。
+首页由 `HomeDashboard.astro` 汇总最近三篇文章、精选项目、内容统计和写作活动。`/blog/[section]/` 根据文章的 `section` 提供 Notes、Technical、Daily Life 分区；分类、标签、归档和站点地图提供横向浏览入口。首页和项目页共用 `src/data/projects.ts`。
 
-## 文章内搜索
+`/gallery/` 按桌面横幅、手机横幅和文章封面展示 `public/assets/` 中对应目录的插画。生产构建通过 `scripts/illustrations.mjs` 生成多尺寸 WebP 到 `dist/illustrations/`，开发时直接使用原图。横幅轮播由 `BannerCarousel.astro` 按需加载，轮播间隔在 `src/config.ts` 的 `banner.carousel.interval` 中设置，单位为秒。
+
+## 搜索与阅读
+
+全站搜索（Ctrl/Cmd+K）使用生产构建生成的 Pagefind 索引。选中文章章节时，搜索词和章节 ID 通过 URL 片段传给文内搜索，定位后只保留章节锚点。调试全站搜索需先构建，再运行 `pnpm preview`。
+
+文章工具栏提供专注模式、字号、行距和桌面阅读宽度设置。`src/utils/setup-reader.ts` 和 `src/utils/reading.ts` 使用浏览器本地存储保存偏好与每篇文章的阅读位置，不跨设备同步。`src/utils/study-tools.ts` 从 KaTeX 注解读取可复制的公式源码，并通过指向 `#ref-…` 的链接预览参考文献。
 
 每篇文章左侧固定的搜索图标由 `src/components/ArticleSearch.astro` 提供（手机端位于左下角），只搜索当前已渲染正文，不搜索目录、评论或其他文章。输入关键词后高亮匹配内容，使用上一处／下一处（Enter 下一处，Shift+Enter 上一处）定位，Escape 关闭并清除高亮。加密文章解锁后才能搜索；搜索在本地浏览器完成，不发送关键词，也不修改 Markdown 文件。数学公式的辅助渲染内容不参与文本搜索。
 

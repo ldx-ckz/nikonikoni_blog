@@ -3,13 +3,17 @@ import { render } from "astro:content";
 import { execFileSync } from "node:child_process";
 import { Icon } from "astro-icon/components";
 import { profileConfig, siteConfig } from "../config";
+import { getFeaturedProjects } from "../data/projects";
 import { getSortedPosts } from "../utils/content-utils";
 import { getPostUrl, url } from "../utils/url-utils";
 import ImageWrapper from "./misc/ImageWrapper.astro";
+import ReadingHistory from "./ReadingHistory.astro";
 import UiText from "./UiText.astro";
 
 const posts = await getSortedPosts();
-const latestPost = posts[0];
+const recent = [...posts]
+	.sort((a, b) => b.data.published.getTime() - a.data.published.getTime())
+	.slice(0, 3);
 const renderedPosts = await Promise.all(posts.map((post) => render(post)));
 const totalWords = renderedPosts.reduce(
 	(total, post) => total + Number(post.remarkPluginFrontmatter.words || 0),
@@ -21,8 +25,12 @@ const daysOnline = Math.max(
 	1,
 	Math.ceil((Date.now() - siteStartDate.getTime()) / 86_400_000),
 );
-const lastUpdated = latestPost
-	? latestPost.data.updated || latestPost.data.published
+const lastUpdated = posts.length
+	? new Date(
+			Math.max(
+				...posts.map(({ data }) => (data.updated ?? data.published).getTime()),
+			),
+		)
 	: siteStartDate;
 
 const formatDate = (date: Date, locale: string) =>
@@ -201,18 +209,18 @@ if (monthLabels.length > 1 && monthLabels[1].week - monthLabels[0].week < 3) {
 				/>
 			</p>
 			<div class="profile-actions">
-				<span class="info-chip">
+				<button class="info-chip" type="button" data-copy-email>
 					<Icon name="material-symbols:mail-outline-rounded" />
-					nikonikoni.lux@gmail.com
-				</span>
+					<span aria-live="polite">nikonikoni.lux@gmail.com</span>
+				</button>
 				<a class="info-chip" href="https://github.com/ldx-ckz" target="_blank" rel="noreferrer">
 					<Icon name="fa6-brands:github" />
 					GitHub
 				</a>
-				<span class="info-chip">
+				<a class="info-chip" href={url("/archive/")}>
 					<Icon name="material-symbols:article-outline-rounded" />
 					<UiText zh={`${posts.length} 篇文章`} en={`${posts.length} posts`} />
-				</span>
+				</a>
 			</div>
 		</div>
 	</section>
@@ -261,9 +269,40 @@ if (monthLabels.length > 1 && monthLabels[1].week - monthLabels[0].week < 3) {
 
 
 
-	<section class="dashboard-section" aria-labelledby="stats-title">
+	<section class="dashboard-section" aria-labelledby="recent-title">
+		<div class="section-heading">
+			<p class="section-index">03</p>
+			<h2 id="recent-title"><UiText zh="最近文章" en="Recent posts" /></h2>
+			<a class="more" href={url("/archive/")}><UiText zh="查看全部" en="View all" /> →</a>
+		</div>
+		<div class="min-w-0">
+			{recent.map(post => (
+				<a class="recent-row" href={getPostUrl(post)}>
+					<strong>{post.data.title}</strong>
+					<time><UiText zh={formatDate(post.data.published,"zh-CN")} en={formatDate(post.data.published,"en-US")} /></time>
+				</a>
+			))}
+			<ReadingHistory posts={posts.map(post=>({id:post.id, title:post.data.title, href:getPostUrl(post)}))} />
+		</div>
+	</section>
+	<section class="dashboard-section" aria-labelledby="featured-title">
 		<div class="section-heading">
 			<p class="section-index">04</p>
+			<h2 id="featured-title"><UiText zh="精选项目" en="Featured projects" /></h2>
+			<a class="more" href={url("/projects/")}><UiText zh="查看全部" en="View all" /> →</a>
+		</div>
+		<div class="grid gap-4 sm:grid-cols-2">
+			{getFeaturedProjects().map(project => (
+				<a class="project-preview" href={url("/projects/#"+project.id)}>
+					<strong>{project.title} ↗</strong>
+					<small>{project.techStack.slice(0,3).join(" · ")}</small>
+				</a>
+			))}
+		</div>
+	</section>
+	<section class="dashboard-section" aria-labelledby="stats-title">
+		<div class="section-heading">
+			<p class="section-index">05</p>
 			<h2 id="stats-title">
 				<span class="ui-lang-zh">博客数据</span>
 				<span class="ui-lang-en">Statistics</span>
@@ -300,7 +339,7 @@ if (monthLabels.length > 1 && monthLabels[1].week - monthLabels[0].week < 3) {
 
 	<section class="dashboard-section activity-section" aria-labelledby="activity-title">
 		<div class="section-heading">
-			<p class="section-index">05</p>
+			<p class="section-index">06</p>
 			<h2 id="activity-title">
 				<span class="ui-lang-zh">写作活动</span>
 				<span class="ui-lang-en">Writing Activity</span>
@@ -342,23 +381,6 @@ if (monthLabels.length > 1 && monthLabels[1].week - monthLabels[0].week < 3) {
 				</div>
 			</div>
 		</div>
-
-		{latestPost && (
-			<a class="latest-post" href={getPostUrl(latestPost)}>
-				<div>
-					<p>
-						<span class="ui-lang-zh">最新文章</span>
-						<span class="ui-lang-en">Latest Post</span>
-					</p>
-					<h3>{latestPost.data.title}</h3>
-					<span>
-						<span class="ui-lang-zh">{formatDate(latestPost.data.published, "zh-CN")}</span>
-						<span class="ui-lang-en">{formatDate(latestPost.data.published, "en-US")}</span>
-					</span>
-				</div>
-				<Icon name="material-symbols:arrow-forward-rounded" />
-			</a>
-		)}
 	</section>
 </div>
 
@@ -582,29 +604,12 @@ if (monthLabels.length > 1 && monthLabels[1].week - monthLabels[0].week < 3) {
 		@apply flex items-center gap-1.5;
 	}
 
-	.latest-post {
-		@apply mt-4 flex items-center justify-between gap-4 rounded-2xl border border-black/10 p-5 transition hover:-translate-y-0.5 hover:border-[var(--primary)] hover:shadow-md dark:border-white/10 md:col-start-2;
-	}
-
-	.latest-post p {
-		@apply mb-1 text-xs font-bold uppercase tracking-[0.16em] text-[var(--primary)];
-	}
-
-	.latest-post h3 {
-		@apply mb-1 text-lg font-bold text-black/85 dark:text-white/85;
-	}
-
-	.latest-post div > span {
-		@apply text-sm text-black/45 dark:text-white/45;
-	}
-
-	.latest-post > :global(svg) {
-		@apply shrink-0 text-3xl text-[var(--primary)] transition-transform;
-	}
-
-	.latest-post:hover > :global(svg) {
-		@apply translate-x-1;
-	}
+	.more { display:inline-block; margin-top:.65rem; font-size:.875rem; color:var(--primary); }
+	.recent-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem 1rem; padding:.9rem 0; border-bottom:1px solid var(--line-divider); }
+	.recent-row time, .project-preview small { @apply text-sm text-black/60 dark:text-white/60; }
+	.project-preview { display:grid; gap:.6rem; border:1px solid var(--dashboard-border); border-radius:1rem; padding:1.25rem; }
+	.recent-row:hover strong, .project-preview:hover strong { color:var(--primary); }
+	.project-preview:hover { border-color:var(--primary); }
 
 	@media (max-width: 767px) {
 		.profile-avatar-wrap {
@@ -616,3 +621,15 @@ if (monthLabels.length > 1 && monthLabels[1].week - monthLabels[0].week < 3) {
 		}
 	}
 </style>
+<script>
+	document.addEventListener("click", async event => {
+		const label = (event.target as Element)?.closest("[data-copy-email]")?.querySelector("span");
+		if (!label) return;
+		const email = "nikonikoni.lux@gmail.com";
+		try {
+			await navigator.clipboard.writeText(email);
+			label.textContent = document.documentElement.dataset.uiLang === "en" ? "Copied" : "邮箱已复制";
+			setTimeout(() => {label.textContent = email;}, 1500);
+		} catch { window.prompt("复制邮箱 / Copy email", email); }
+	});
+</script>

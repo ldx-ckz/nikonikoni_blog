@@ -25,6 +25,7 @@ declare global {
 }
 
 export interface SearchResult {
+	title?: string;
 	url: string;
 	meta: {
 		title: string;
