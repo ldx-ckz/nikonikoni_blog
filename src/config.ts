@@ -303,10 +303,6 @@ export const navBarConfig: NavBarConfig = {
 			url: "/projects/",
 		},
 		{
-			name: "Gallery",
-			url: "/gallery/",
-		},
-		{
 			name: "Link",
 			url: "/friends/",
 		},

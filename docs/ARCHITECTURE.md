@@ -40,7 +40,7 @@ src/content/ + src/data/ + public/
 
 首页由 `HomeDashboard.astro` 汇总最近三篇文章、精选项目、内容统计和写作活动。`/blog/[section]/` 根据文章的 `section` 提供 Notes、Technical、Daily Life 分区；分类、标签、归档和站点地图提供横向浏览入口。首页和项目页共用 `src/data/projects.ts`。
 
-`/gallery/` 按桌面横幅、手机横幅和文章封面展示 `public/assets/` 中对应目录的插画。生产构建通过 `scripts/illustrations.mjs` 生成多尺寸 WebP 到 `dist/illustrations/`，开发时直接使用原图。横幅轮播由 `BannerCarousel.astro` 按需加载，轮播间隔在 `src/config.ts` 的 `banner.carousel.interval` 中设置，单位为秒。
+桌面横幅、手机横幅和文章封面存放在 `public/assets/` 对应目录中。生产构建通过 `scripts/illustrations.mjs` 生成多尺寸 WebP 到 `dist/illustrations/`，开发时直接使用原图。横幅轮播由 `BannerCarousel.astro` 按需加载，轮播间隔在 `src/config.ts` 的 `banner.carousel.interval` 中设置，单位为秒。
 
 ## 搜索与阅读
 
