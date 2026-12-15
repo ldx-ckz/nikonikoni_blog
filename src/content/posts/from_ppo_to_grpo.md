@@ -1,6 +1,6 @@
 ---
 title: From PPO to GRPO
-image: /assets/post-cardpost-card-36-v20260819.jpg
+image: /assets/post-card/post-card-36-v20260819.jpg
 cardImagePosition: center 25%
 published: 2026-12-15
 description: 从 PPO 出发，基于策略梯度理论推导 GRPO 的组相对优势估计，从而理解其优化目标、KL 正则化及迭代训练机制。
