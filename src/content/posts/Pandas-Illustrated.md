@@ -7,7 +7,6 @@ updated: 2026-09-11
 description: 从常用操作和 NumPy 对照出发，介绍 Pandas 的 Series、Index、DataFrame 与 MultiIndex。
 tags:
   - Pandas
-  - Python
 category:
   - LearnPy
 section: notes

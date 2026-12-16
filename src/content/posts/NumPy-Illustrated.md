@@ -7,7 +7,6 @@ updated: 2026-09-09
 description: 通过图解与代码示例，从一维向量到高维数组，介绍 NumPy 的数组创建、索引切片、广播机制与常用运算。
 tags:
   - Numpy
-  - Python
 category:
   - LearnPy
 section: notes

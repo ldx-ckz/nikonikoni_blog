@@ -7,7 +7,7 @@ description: 从量化基础出发，梳理 NF4、分块量化、双重量化，
 tags:
   - Fine-tuning
   - Quantization
-  - LLM
+  - QLoRA
 category: LLM
 section: notes
 author: nikonikoni

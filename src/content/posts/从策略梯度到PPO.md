@@ -5,7 +5,6 @@ cardImagePosition: center 40%
 published: 2026-12-08
 description: 从 REINFORCE 的梯度估计出发，推导自然策略梯度与 TRPO 的更新步，再用 PPO 的裁剪目标、KL 惩罚和优势估计推导PPO的一次完整更新。
 tags:
-  - RL
   - PPO
 category: RL
 section: notes

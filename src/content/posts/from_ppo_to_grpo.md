@@ -5,9 +5,10 @@ cardImagePosition: center 25%
 published: 2026-12-15
 description: 从 PPO 出发，基于策略梯度理论推导 GRPO 的组相对优势估计，从而理解其优化目标、KL 正则化及迭代训练机制。
 tags:
-  - RL
+  - RLHF
   - GRPO
-category: RL
+  - Post-training
+category: LLM
 section: notes
 author: nikonikoni
 ---

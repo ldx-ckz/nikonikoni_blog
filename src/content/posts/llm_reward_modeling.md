@@ -7,7 +7,6 @@ description: 从 Bradley-Terry 偏好建模出发，系统梳理 ORM、PRM 的�
 tags:
   - RLHF
   - Post-training
-  - LLM
 category: LLM
 section: notes
 author: nikonikoni

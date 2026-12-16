@@ -6,7 +6,6 @@ published: 2026-11-26
 updated: 2026-11-26
 description: 一篇关于提示词压缩工程的综述
 tags:
-  - LLM
   - Reasoning
 category:
   - LLM
