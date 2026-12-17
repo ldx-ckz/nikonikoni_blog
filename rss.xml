@@ -1,4 +1,219 @@
-<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>nikonikoni&apos;s blog</title><description>a blog website</description><link>https://miku.nikonikoni.blog/</link><language>zh_CN</language><item><title>Sequence-level 的重要性采样：GSPO</title><link>https://miku.nikonikoni.blog/posts/sequence-level-%E7%9A%84%E9%87%8D%E8%A6%81%E6%80%A7%E9%87%87%E6%A0%B7gspo/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/sequence-level-%E7%9A%84%E9%87%8D%E8%A6%81%E6%80%A7%E9%87%87%E6%A0%B7gspo/</guid><description>从 GRPO 中 Token-level 重要性采样的局限出发，推导 GSPO 的序列级优化目标与梯度，并进一步分析 GSPO-token 的 Stop Gradient 机制。</description><pubDate>Wed, 16 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;Sequence-level 的重要性采样：GSPO&lt;/h1&gt;
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>nikonikoni&apos;s blog</title><description>a blog website</description><link>https://miku.nikonikoni.blog/</link><language>zh_CN</language><item><title>非对称裁剪与动态采样：DAPO</title><link>https://miku.nikonikoni.blog/posts/%E9%9D%9E%E5%AF%B9%E7%A7%B0%E8%A3%81%E5%89%AA%E4%B8%8E%E5%8A%A8%E6%80%81%E9%87%87%E6%A0%B7dapo/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/%E9%9D%9E%E5%AF%B9%E7%A7%B0%E8%A3%81%E5%89%AA%E4%B8%8E%E5%8A%A8%E6%80%81%E9%87%87%E6%A0%B7dapo/</guid><description>从 GRPO 的探索与优化局限出发，解析 DAPO 的非对称裁剪、动态采样、Token-level 策略梯度损失及超长奖励塑形机制。</description><pubDate>Thu, 17 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;非对称裁剪与动态采样：DAPO&lt;/h1&gt;
+&lt;h2&gt;一、DAPO 的目标函数&lt;/h2&gt;
+&lt;p&gt;DAPO在 GRPO 的基础上，引入非对称裁剪、动态采样、Token-level PG Loss 和 Overlong Reward Shaping，以改善长思维链 RL 训练中的探索能力、采样效率与训练稳定性。&lt;/p&gt;
+&lt;p&gt;考虑到长推理时，模型分布可能与初始模型显著偏离，DAPO 移除了 Reference Model 的 KL 惩罚，其目标函数为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+\begin{aligned}
+\mathcal J_{\mathrm{DAPO}}(\theta)
+=&amp;amp;\ \mathbb E_{(q,a)\sim\mathcal D,\ {o_i}&lt;em&gt;{i=1}^G\sim\pi&lt;/em&gt;{\theta_{\mathrm{old}}}(\cdot\mid q)}
+\left[
+\frac{1}{\sum_{i=1}^{G}|o_i|}
+\sum_{i=1}^{G}\sum_{t=1}^{|o_i|}
+\min\left(r_{i,t}(\theta)\hat A_{i,t},\right.\right.\
+&amp;amp;\left.\left.\qquad
+\operatorname{clip}(r_{i,t}(\theta),1-\varepsilon_{\mathrm{low}},1+\varepsilon_{\mathrm{high}})\hat A_{i,t}
+\right)
+\right].
+\end{aligned}
+}
+$$&lt;/p&gt;
+&lt;p&gt;满足采样约束：&lt;/p&gt;
+&lt;p&gt;$$
+0&amp;lt;\left|\left{o_i\mid\operatorname{is_equivalent}(a,o_i)\right}\right|&amp;lt;G.
+$$&lt;/p&gt;
+&lt;p&gt;其中，$q$ 为问题，$a$ 为标准答案，$\mathcal D$ 为训练数据集，$G$ 为 Group Size，$o_i$ 为第 $i$ 个回答，$|o_i|$ 为其 Token 数量。&lt;/p&gt;
+&lt;p&gt;重要性比率与组相对优势仍沿用 GRPO 的定义：&lt;/p&gt;
+&lt;p&gt;$$
+r_{i,t}(\theta)=\frac{\pi_\theta(o_{i,t}\mid q,o_{i,&amp;lt;t})}{\pi_{\theta_{\mathrm{old}}}(o_{i,t}\mid q,o_{i,&amp;lt;t})},
+\qquad
+\hat A_{i,t}=\frac{R_i-\bar R}{\operatorname{std}(R_1,\ldots,R_G)},
+\qquad
+\bar R=\frac{1}{G}\sum_{j=1}^{G}R_j.
+$$&lt;/p&gt;
+&lt;p&gt;其中 $R_i$ 为第 $i$ 个完整回答的奖励。重要性比率为 &lt;strong&gt;Token-level&lt;/strong&gt;，优势估计为 &lt;strong&gt;Response-level&lt;/strong&gt;，即同一回答中的所有 Token 共享同一个优势估计。&lt;/p&gt;
+&lt;h2&gt;二、Clip-Higher&lt;/h2&gt;
+&lt;h3&gt;2.1 熵坍缩&lt;/h3&gt;
+&lt;p&gt;在原始 GRPO 的训练过程中，策略熵可能迅速下降，使同一问题采样得到的多个回答趋于一致。&lt;/p&gt;
+&lt;p&gt;对于状态 $s_t=(q,o_{&amp;lt;t})$，策略熵为：&lt;/p&gt;
+&lt;p&gt;$$
+\mathcal H\big(\pi_\theta(\cdot\mid s_t)\big)
+=-\sum_{v\in\mathcal V}\pi_\theta(v\mid s_t)\log\pi_\theta(v\mid s_t).
+$$&lt;/p&gt;
+&lt;p&gt;其中 $\mathcal V$ 为词表，$v$ 为候选 Token。熵下降意味着概率分布趋于集中，策略过早趋于确定性可能限制新的推理路径的探索。&lt;/p&gt;
+&lt;h3&gt;2.2 GRPO 中 Clipping 的局限性&lt;/h3&gt;
+&lt;p&gt;记单个 Token 的代理目标为：&lt;/p&gt;
+&lt;p&gt;$$
+\ell(r,\hat A)=\min\big(r\hat A,\operatorname{clip}(r,1-\varepsilon,1+\varepsilon)\hat A\big),
+\qquad
+r=\frac{p_\theta}{p_{\mathrm{old}}}=\frac{\pi_\theta(o_t\mid s_t)}{\pi_{\theta_{\mathrm{old}}}(o_t\mid s_t)}.
+$$&lt;/p&gt;
+&lt;p&gt;考虑 $\hat A&amp;gt;0$ 的情况：&lt;/p&gt;
+&lt;p&gt;$$
+\ell(r,\hat A)=
+\begin{cases}
+r\hat A,&amp;amp;r\leq 1+\varepsilon,\
+(1+\varepsilon)\hat A,&amp;amp;r&amp;gt;1+\varepsilon.
+\end{cases}
+$$&lt;/p&gt;
+&lt;p&gt;当 $r&amp;gt;1+\varepsilon$ 时，代理目标不再随 $r$ 增大而增大，对该比率的直接梯度为零。上裁剪临界点为：&lt;/p&gt;
+&lt;p&gt;$$
+r=1+\varepsilon
+\quad\Longrightarrow\quad
+p_\theta=(1+\varepsilon)p_{\mathrm{old}}.
+$$&lt;/p&gt;
+&lt;p&gt;因此，从旧策略概率到上裁剪临界点的绝对变化量为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{\Delta p=\varepsilon p_{\mathrm{old}}.}
+$$&lt;/p&gt;
+&lt;p&gt;Clipping 约束的是概率的相对变化。对于不同的 Token，即使采用相同的 $\varepsilon$，其绝对概率增长空间也不同。&lt;/p&gt;
+&lt;p&gt;这使得低概率 Token 的绝对概率增长空间较小，难以得到充分强化；而高概率 Token 更容易进一步占据概率分布，从而限制探索。&lt;/p&gt;
+&lt;h3&gt;2.3 非对称裁剪&lt;/h3&gt;
+&lt;p&gt;DAPO 将原有的裁剪系数 $\varepsilon$ 替换为为 $\varepsilon_{\mathrm{low}}$ 和 $\varepsilon_{\mathrm{high}}$。单个 Token 的代理目标可写为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+\ell(r,\hat A)=
+\begin{cases}
+\hat A\min(r,1+\varepsilon_{\mathrm{high}}),&amp;amp;\hat A&amp;gt;0,\
+\hat A\max(r,1-\varepsilon_{\mathrm{low}}),&amp;amp;\hat A&amp;lt;0,\
+0,&amp;amp;\hat A=0.
+\end{cases}
+}
+$$&lt;/p&gt;
+&lt;p&gt;DAPO 提高上裁剪系数，同时保持较小的下裁剪系数。&lt;/p&gt;
+&lt;p&gt;一方面，放宽正优势行为被强化时的限制，为低概率 Token 的增长提供更多空间；另一方面，避免过度降低其他行为的概率，防止采样空间进一步坍缩。&lt;/p&gt;
+&lt;h2&gt;三、动态采样&lt;/h2&gt;
+&lt;p&gt;回顾目标函数中的采样约束：&lt;/p&gt;
+&lt;p&gt;$$
+0&amp;lt;\left|\left{o_i\mid\operatorname{is_equivalent}(a,o_i)\right}\right|&amp;lt;G.
+$$&lt;/p&gt;
+&lt;p&gt;记组内准确率为：&lt;/p&gt;
+&lt;p&gt;$$
+\operatorname{Acc}(q)=\frac{1}{G}\sum_{i=1}^{G}\mathbb I[\operatorname{is_equivalent}(a,o_i)].
+$$&lt;/p&gt;
+&lt;p&gt;则约束等价于：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{0&amp;lt;\operatorname{Acc}(q)&amp;lt;1.}
+$$&lt;/p&gt;
+&lt;p&gt;考虑基于正确性的二值奖励：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;若 $\operatorname{Acc}(q)=1$，则 $R_i=1$，$R_i-\bar R=0$；&lt;/li&gt;
+&lt;li&gt;若 $\operatorname{Acc}(q)=0$，则 $R_i=-1$，$R_i-\bar R=0$。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;两种情况下组内奖励标准差均为零，则：&lt;/p&gt;
+&lt;p&gt;$$
+\hat A_{i,t}=\frac{R_i-\bar R}{\operatorname{std}(R_1,\ldots,R_G)+\delta}=0.
+$$&lt;/p&gt;
+&lt;p&gt;因此，这些回答组无法提供有效的策略梯度信号。随着训练进行，完全正确的回答组可能不断增多，使每个 Batch 中有效样本组的数量减少。&lt;/p&gt;
+&lt;p&gt;DAPO 过滤组内准确率为 $0$ 或 $1$ 的回答组，并继续进行 Rollout，直到有效样本组的数量达到预期 Batch Size，从而提高了训练样本的利用效率。&lt;/p&gt;
+&lt;h2&gt;四、Token-level 策略梯度损失&lt;/h2&gt;
+&lt;h3&gt;4.1 GRPO 的 Response-level Loss&lt;/h3&gt;
+&lt;p&gt;我们暂时忽略 KL 惩罚，记单个 Token 的代理目标为 $\ell_{i,t}(\theta)$。对于某个问题的一组回答，GRPO 的组内目标为：&lt;/p&gt;
+&lt;p&gt;$$
+\mathcal J_{\mathrm{GRPO}}^{(q)}(\theta)=\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\ell_{i,t}(\theta).
+$$&lt;/p&gt;
+&lt;p&gt;则每个 Token 的聚合权重与整个回答的总权重分别为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+w_{i,t}^{\mathrm{GRPO}}=\frac{1}{G|o_i|},
+\qquad
+w_i^{\mathrm{GRPO}}=\sum_{t=1}^{|o_i|}w_{i,t}^{\mathrm{GRPO}}=\frac{1}{G}.
+}
+$$&lt;/p&gt;
+&lt;p&gt;其中，每个回答的总权重相同；而当 $|o_i|$ 增大时，单个 Token 的权重减小。&lt;/p&gt;
+&lt;p&gt;这在 Long-CoT RL 中会带来两个问题：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;对高质量长回答，对其内部有价值的推理行为强化不足，削弱模型学习长思维链的能力；&lt;/li&gt;
+&lt;li&gt;对低质量长回答，对其内部无意义的重复行为惩罚不足，可能导致策略熵与回答长度出现异常增长。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;4.2 DAPO 的 Token-level Loss&lt;/h3&gt;
+&lt;p&gt;DAPO 不再逐回答进行长度归一化，而是对组内所有回答的 Token 统一求平均：&lt;/p&gt;
+&lt;p&gt;$$
+\mathcal J_{\mathrm{DAPO}}^{(q)}(\theta)=\frac{1}{\sum_{i=1}^{G}|o_i|}\sum_{i=1}^{G}\sum_{t=1}^{|o_i|}\ell_{i,t}(\theta).
+$$&lt;/p&gt;
+&lt;p&gt;则：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+w_{i,t}^{\mathrm{DAPO}}=\frac{1}{\sum_{j=1}^{G}|o_j|},
+\qquad
+w_i^{\mathrm{DAPO}}=\frac{|o_i|}{\sum_{j=1}^{G}|o_j|}.
+}
+$$&lt;/p&gt;
+&lt;p&gt;这样就避免了长回答中的正向或负向学习信号被稀释的问题。&lt;/p&gt;
+&lt;h2&gt;五、超长奖励塑形&lt;/h2&gt;
+&lt;h3&gt;5.1 动机&lt;/h3&gt;
+&lt;p&gt;LLM 强化学习中通常设置最大生成长度，达到该长度仍未结束的回答将被截断。&lt;/p&gt;
+&lt;p&gt;基于规则的正确性奖励为：&lt;/p&gt;
+&lt;p&gt;$$
+R_{\mathrm{acc}}(o,a)=
+\begin{cases}
++1,&amp;amp;\operatorname{is_equivalent}(a,o),\
+-1,&amp;amp;\text{otherwise}.
+\end{cases}
+$$&lt;/p&gt;
+&lt;p&gt;但回答被截断并不意味着其推理过程错误。若仅因未能在长度限制内给出正确答案而受到惩罚，合理的推理行为也可能获得负向学习信号，从而引入 Reward Noise。&lt;/p&gt;
+&lt;h3&gt;5.2 Overlong Filtering&lt;/h3&gt;
+&lt;p&gt;对于被截断的回答，屏蔽其策略损失，使其不直接参与策略更新。&lt;/p&gt;
+&lt;p&gt;定义回答级掩码：&lt;/p&gt;
+&lt;p&gt;$$
+m_i=\begin{cases}
+1,&amp;amp;o_i\text{ 未被截断},\
+0,&amp;amp;o_i\text{ 被截断}.
+\end{cases}
+$$&lt;/p&gt;
+&lt;p&gt;则：&lt;/p&gt;
+&lt;p&gt;$$
+\tilde\ell_{i,t}(\theta)=m_i\ell_{i,t}(\theta),
+\qquad
+\nabla_\theta\tilde\ell_{i,t}(\theta)=0\quad\text{when }m_i=0.
+$$&lt;/p&gt;
+&lt;p&gt;Overlong Filtering 能够减少截断样本带来的奖励噪声，但其局限在于没有显式引导模型避免不必要的超长回答。&lt;/p&gt;
+&lt;h3&gt;5.3 Soft Overlong Punishment&lt;/h3&gt;
+&lt;p&gt;DAPO 在正确性奖励的基础上引入长度惩罚：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{R_i=R_{\mathrm{acc}}(o_i,a)+R_{\mathrm{len}}(o_i).}
+$$&lt;/p&gt;
+&lt;p&gt;设 $L_{\max}$ 为最大生成长度，$L_{\mathrm{cache}}$ 为软惩罚缓冲区长度。长度惩罚函数为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+R_{\mathrm{len}}(o_i)=
+\begin{cases}
+0,&amp;amp;|o_i|\leq L_{\max}-L_{\mathrm{cache}},\[4pt]
+\dfrac{L_{\max}-L_{\mathrm{cache}}-|o_i|}{L_{\mathrm{cache}}},
+&amp;amp;L_{\max}-L_{\mathrm{cache}}&amp;lt;|o_i|\leq L_{\max},\[8pt]
+-1,&amp;amp;|o_i|&amp;gt;L_{\max}.
+\end{cases}
+}
+$$&lt;/p&gt;
+&lt;p&gt;读者可能会觉得这与 Token-level Loss 矛盾了，其实不然。Token-level Loss 修改的是 Token 的损失权重；而 Soft Overlong Punishment 修改的是回答的奖励及其组相对优势。&lt;/p&gt;
+&lt;p&gt;在裁剪未生效的区域，单个 Token 的策略梯度项为：&lt;/p&gt;
+&lt;p&gt;$$
+\frac{1}{\sum_{j=1}^{G}|o_j|}\hat A_i,r_{i,t}(\theta)\nabla_\theta\log\pi_\theta(o_{i,t}\mid q,o_{i,&amp;lt;t}).
+$$&lt;/p&gt;
+&lt;p&gt;Token-level Loss 避免长回答中的正向、负向学习信号被稀释；长度惩罚则为过长回答提供额外的负奖励。这两者共同引导模型学习高质量且长度合理的推理过程。&lt;/p&gt;
+&lt;h2&gt;六、Algorithm&lt;/h2&gt;
+&lt;pre&gt;&lt;code&gt;输入：初始策略模型 π_θ；奖励模型 R；任务问题集 D；超参数 ε_low、ε_high
+
+ 1: 对于 step = 1, ..., M，执行：
+ 2:     从 D 中采样一个 Batch D_b
+ 3:     更新旧策略模型 π_{θ_old} ← π_θ
+ 4:     对每个问题 q ∈ D_b，从 π_{θ_old}(·|q) 中采样 G 个回答 {o_i}_{i=1}^G
+ 5:     使用 R 计算每个采样回答 o_i 的奖励 {R_i}_{i=1}^G
+ 6:     过滤不符合条件的回答，将剩余回答加入动态采样缓冲区
+ 7:     若缓冲区大小 n_b &amp;lt; N：
+ 8:         继续下一次外层循环
+ 9:     对缓冲区中的每个回答 o_i，计算其第 t 个 Token 的优势 Â_{i,t}
+10:     对于 iteration = 1, ..., μ，执行：
+11:         通过最大化 DAPO 目标函数更新策略模型 π_θ
+
+输出：π_θ
+&lt;/code&gt;&lt;/pre&gt;
+&lt;h2&gt;参考文献&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;Yu, Q., et al. (2025). &lt;em&gt;DAPO: An Open-Source LLM Reinforcement Learning System at Scale&lt;/em&gt;. &lt;a href=&quot;https://arxiv.org/abs/2503.14476v1&quot;&gt;arXiv:2503.14476v1&lt;/a&gt;.&lt;/li&gt;
+&lt;li&gt;Shao, Z., et al. (2024). &lt;em&gt;DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models&lt;/em&gt;. &lt;a href=&quot;https://arxiv.org/abs/2402.03300&quot;&gt;arXiv:2402.03300&lt;/a&gt;.&lt;/li&gt;
+&lt;/ul&gt;
+</content:encoded></item><item><title>Sequence-level 的重要性采样：GSPO</title><link>https://miku.nikonikoni.blog/posts/sequence-level-%E7%9A%84%E9%87%8D%E8%A6%81%E6%80%A7%E9%87%87%E6%A0%B7gspo/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/sequence-level-%E7%9A%84%E9%87%8D%E8%A6%81%E6%80%A7%E9%87%87%E6%A0%B7gspo/</guid><description>从 GRPO 中 Token-level 重要性采样的局限出发，推导 GSPO 的序列级优化目标与梯度，并进一步分析 GSPO-token 的 Stop Gradient 机制。</description><pubDate>Wed, 16 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;Sequence-level 的重要性采样：GSPO&lt;/h1&gt;
 &lt;h2&gt;一、GSPO 的动机&lt;/h2&gt;
 &lt;p&gt;随着模型规模、稀疏性（如 MoE）及推理回答长度的增加，为提高硬件利用率，RL 训练所使用的 Rollout Batch Size 也随之增大。将 Rollout Batch 划分为多个 Mini-batch 进行梯度更新，意味着采样策略 $\pi_{\theta_{\mathrm{old}}}$ 与当前策略 $\pi_\theta$ 逐渐偏离，我们就需要重要性采样来修正策略分布。&lt;/p&gt;
 &lt;p&gt;忽略 KL 约束，采用 Outcome Supervision 的 GRPO 目标函数为：&lt;/p&gt;
@@ -329,7 +544,7 @@ $$&lt;/p&gt;
 &lt;p&gt;通常，更多的 bits 可以提供更大的动态范围或更高的精度。&lt;/p&gt;
 &lt;p&gt;&lt;img src=&quot;https://miku.nikonikoni.blog/_astro/02-numeric-range-and-precision.BFgqlyrP_Z1xtm1u.webp&quot; alt=&quot;不同数值表示的动态范围与精度&quot; /&gt;&lt;/p&gt;
 &lt;h3&gt;1.2 量化&lt;/h3&gt;
-&lt;p&gt;**量化的核心思想是减少表示模型参数所需的 bits 数，在降低存储开销的同时，尽可能保持模型性能。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;量化&lt;/strong&gt;的核心思想是减少表示模型参数所需的 bits 数，在降低存储开销的同时，尽可能保持模型性能。&lt;/p&gt;
 &lt;p&gt;例如，将模型权重由 FP32 量化至 INT8，每个权重所需的存储空间理论上由 32 bits 降至 8 bits，即原来的 $1/4$。&lt;/p&gt;
 &lt;p&gt;&lt;img src=&quot;https://miku.nikonikoni.blog/_astro/03-fp32-to-int8.C1TvpG1o_V13G1.webp&quot; alt=&quot;FP32 到 INT8 的量化&quot; /&gt;&lt;/p&gt;
 &lt;p&gt;常见的线性量化方法分为对称量化和非对称量化。&lt;/p&gt;
