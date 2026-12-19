@@ -525,6 +525,239 @@ $$&lt;/p&gt;
 &lt;li&gt;Shao, Z., et al. (2024). &lt;em&gt;DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models&lt;/em&gt;. &lt;a href=&quot;https://arxiv.org/abs/2402.03300&quot;&gt;arXiv:2402.03300&lt;/a&gt;.&lt;/li&gt;
 &lt;li&gt;Schulman, J., et al. (2017). &lt;em&gt;Proximal Policy Optimization Algorithms&lt;/em&gt;. &lt;a href=&quot;https://arxiv.org/abs/1707.06347&quot;&gt;arXiv:1707.06347&lt;/a&gt;.&lt;/li&gt;
 &lt;/ul&gt;
+</content:encoded></item><item><title>从零开始的PEFT（三）—— DoRA</title><link>https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%89-dora/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%89-dora/</guid><description>从 LoRA 的学习局限性出发，探究 DoRA 如何通过权重的幅度与方向解耦，提升低秩的表达能力与优化效率。</description><pubDate>Wed, 16 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;从零开始的PEFT（三）—— DoRA&lt;/h1&gt;
+&lt;h2&gt;1. LoRA 的局限性&lt;/h2&gt;
+&lt;p&gt;LoRA 基于权重更新矩阵具有较低内在秩的假设，将微调后的权重表示为：&lt;/p&gt;
+&lt;p&gt;$$
+W&apos;=W_0+\Delta W=W_0+BA
+$$&lt;/p&gt;
+&lt;p&gt;其中，$W_0\in\mathbb R^{d\times k}$ 为冻结的预训练权重，$B\in\mathbb R^{d\times r}$、$A\in\mathbb R^{r\times k}$ 为可训练参数。&lt;/p&gt;
+&lt;p&gt;由于 $r\ll\min(d,k)$，有&lt;/p&gt;
+&lt;p&gt;$$
+\operatorname{rank}(\Delta W)=\operatorname{rank}(BA)\le r
+$$&lt;/p&gt;
+&lt;p&gt;这限制了 LoRA 的表达能力。然而，LoRA 与全量微调（FT）的差异是否仅仅来自低秩约束？我们从权重的优化方向入手，进一步分析二者的学习模式。&lt;/p&gt;
+&lt;h3&gt;1.1 权重分解&lt;/h3&gt;
+&lt;p&gt;借鉴 Weight Normalization 的思想，对于权重矩阵&lt;/p&gt;
+&lt;p&gt;$$
+W=[w_1,w_2,\ldots,w_k]\in\mathbb R^{d\times k}
+$$&lt;/p&gt;
+&lt;p&gt;将每个非零列向量分解为幅度和方向：&lt;/p&gt;
+&lt;p&gt;$$
+w_n=m_n\frac{v_n}{|v_n|_2}
+$$&lt;/p&gt;
+&lt;p&gt;因此，整个权重矩阵可以表示为：&lt;/p&gt;
+&lt;p&gt;$$
+W=m\odot\frac{V}{|V|_c}
+=|W|_c\odot\frac{W}{|W|_c}
+$$&lt;/p&gt;
+&lt;p&gt;其中，$m\in\mathbb R^{1\times k}$ 为幅度向量，$V\in\mathbb R^{d\times k}$ 为方向参数矩阵，$\odot$ 表示广播后的逐元素乘法，$|\cdot|_c$ 表示沿矩阵的每一列计算 L2 范数。归一化后的方向矩阵每一列均为单位向量。&lt;/p&gt;
+&lt;p&gt;通过这种重新参数化，可以分别衡量微调过程中权重的幅度变化和方向变化。&lt;/p&gt;
+&lt;h3&gt;1.2 幅度差异与方向差异&lt;/h3&gt;
+&lt;p&gt;设 $W_{\mathrm{FT}}^t$ 为第 $t$ 个训练阶段全量微调后的权重。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;幅度差异&lt;/strong&gt;定义为：
+$$
+\Delta M_{\mathrm{FT}}^t
+=\frac{1}{k}\sum_{n=1}^k
+\left|m_{\mathrm{FT}}^{n,t}-m_0^n\right|
+$$&lt;/p&gt;
+&lt;p&gt;其中，$m_{\mathrm{FT}}^{n,t}$ 和 $m_0^n$ 分别表示微调后和微调前第 $n$ 列权重的幅度。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;方向差异&lt;/strong&gt;定义为：
+$$
+\Delta D_{\mathrm{FT}}^t
+=\frac{1}{k}\sum_{n=1}^k
+\left(1-\cos(v_{\mathrm{FT}}^{n,t},w_0^n)\right)
+$$&lt;/p&gt;
+&lt;p&gt;其中，$v_{\mathrm{FT}}^{n,t}$ 和 $w_0^n$ 分别为微调后的方向参数与预训练权重的第 $n$ 列。&lt;/p&gt;
+&lt;p&gt;同理，也可以对合并后的 LoRA 权重计算 $\Delta M_{\mathrm{LoRA}}^t$ 和 $\Delta D_{\mathrm{LoRA}}^t$。&lt;/p&gt;
+&lt;h3&gt;1.3 学习模式的差异&lt;/h3&gt;
+&lt;p&gt;DoRA 原论文以 VL-BART 为研究对象，对不同层、不同训练阶段的 Query 和 Value 权重矩阵进行分解分析。在 Query 权重的实验中：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;FT：$\Delta M$ 与 $\Delta D$ 呈负相关，相关系数为 $-0.62$；&lt;/li&gt;
+&lt;li&gt;LoRA：$\Delta M$ 与 $\Delta D$ 呈正相关，相关系数为 $0.83$。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;FT 能够在方向变化较小的情况下显著调整幅度，反之亦然；而 LoRA 的幅度与方向变化往往同步增减。&lt;/p&gt;
+&lt;p&gt;因此，我们设想，是否可以**将两种学习任务分离，使低秩参数专注于方向更新，并使用独立参数学习幅度呢？**这就是DoRA的核心思想。&lt;/p&gt;
+&lt;h2&gt;2. DoRA 的训练机制&lt;/h2&gt;
+&lt;h3&gt;2.1 幅度与方向的学习&lt;/h3&gt;
+&lt;p&gt;首先，将预训练权重分解为：&lt;/p&gt;
+&lt;p&gt;$$
+W_0=m_0\odot\frac{V_0}{|V_0|_c},
+\qquad m_0=|W_0|_c,\quad V_0=W_0
+$$&lt;/p&gt;
+&lt;p&gt;由于直接优化方向矩阵 $V_0$ 仍然需要大量参数，DoRA 将其冻结，并利用低秩矩阵表示方向增量 $\Delta V=BA$：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+W&apos;=m\odot\frac{V_0+\Delta V}{|V_0+\Delta V|_c}
+=m\odot\frac{W_0+BA}{|W_0+BA|_c}
+}
+$$&lt;/p&gt;
+&lt;p&gt;其中，$m,B,A$ 均为可训练参数。初始化时令 $m=m_0$，$A$ 随机初始化，$B=0$，从而保证微调开始前 $W&apos;=W_0$。&lt;/p&gt;
+&lt;p&gt;考察 $W&apos;$ 的第 $n$ 个列向量，其中 $a_n$ 为 $A$ 的第 $n$ 列：&lt;/p&gt;
+&lt;p&gt;$$
+w_n&apos;=m_n\frac{w_{0,n}+Ba_n}{|w_{0,n}+Ba_n|_2}
+$$&lt;/p&gt;
+&lt;p&gt;当 $m_n&amp;gt;0$ 时，&lt;/p&gt;
+&lt;p&gt;$$
+|w_n&apos;|&lt;em&gt;2=m_n,\qquad
+\frac{w_n&apos;}{|w_n&apos;|&lt;em&gt;2}
+=\frac{w&lt;/em&gt;{0,n}+Ba_n}{|w&lt;/em&gt;{0,n}+Ba_n|_2}
+$$&lt;/p&gt;
+&lt;p&gt;由此可见，&lt;strong&gt;幅度学习通过改变 $m_n$ 实现，方向学习通过改变 $Ba_n$ 实现。&lt;/strong&gt;&lt;/p&gt;
+&lt;h3&gt;2.2 表达能力分析&lt;/h3&gt;
+&lt;p&gt;定义对角矩阵：&lt;/p&gt;
+&lt;p&gt;$$
+S=\operatorname{diag}\left(\frac{m}{|W_0+BA|_c}\right)
+$$&lt;/p&gt;
+&lt;p&gt;则&lt;/p&gt;
+&lt;p&gt;$$
+W&apos;=(W_0+BA)S
+$$&lt;/p&gt;
+&lt;p&gt;因此，DoRA 的实际权重更新矩阵为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+\Delta W_{\mathrm{DoRA}}
+=W&apos;-W_0=W_0(S-I)+BAS
+}
+$$&lt;/p&gt;
+&lt;p&gt;虽然 $\operatorname{rank}(BAS)\le r$，但 $W_0(S-I)$ 的秩不一定小于等于 $r$，因此 DoRA 的最终权重更新矩阵的秩也不一定受 $r$ 限制，从而缓解其低秩的表达能力受限问题。&lt;/p&gt;
+&lt;h2&gt;3. DoRA 的梯度分析&lt;/h2&gt;
+&lt;h3&gt;3.1 梯度推导&lt;/h3&gt;
+&lt;p&gt;为简化推导，考虑单个权重列向量。令 $v&apos;=v_0+\Delta v$，并记&lt;/p&gt;
+&lt;p&gt;$$
+w&apos;=m\frac{v&apos;}{|v&apos;|_2}=mu,
+\qquad
+u=\frac{v&apos;}{|v&apos;|&lt;em&gt;2},
+\qquad
+g=\nabla&lt;/em&gt;{w&apos;}\mathcal L
+$$&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;（1）幅度梯度&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;根据链式法则：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\nabla_m\mathcal L
+&amp;amp;=\left(\frac{\partial w&apos;}{\partial m}\right)^\top
+\nabla_{w&apos;}\mathcal L\
+&amp;amp;=\frac{v&apos;^\top g}{|v&apos;|_2}\
+&amp;amp;=\boxed{u^\top g}
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;即幅度梯度为 $g$ 在单位方向向量 $u$ 上的投影。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;（2）方向梯度&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;首先对单位方向向量求微分：&lt;/p&gt;
+&lt;p&gt;$$
+\mathrm d\left(\frac{v&apos;}{|v&apos;|_2}\right)
+=\frac{\mathrm dv&apos;}{|v&apos;|_2}
+-\frac{v&apos;v&apos;^\top\mathrm dv&apos;}{|v&apos;|_2^3}
+$$&lt;/p&gt;
+&lt;p&gt;因此，固定 $m$ 时的 Jacobian 矩阵为：&lt;/p&gt;
+&lt;p&gt;$$
+\frac{\partial w&apos;}{\partial v&apos;}
+=\frac{m}{|v&apos;|_2}
+\left(I-\frac{v&apos;v&apos;^\top}{|v&apos;|_2^2}\right)
+$$&lt;/p&gt;
+&lt;p&gt;由于该矩阵是对称的，根据链式法则有：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\nabla_{v&apos;}\mathcal L
+&amp;amp;=\frac{m}{|v&apos;|_2}
+\left(I-\frac{v&apos;v&apos;^\top}{|v&apos;|_2^2}\right)g\
+&amp;amp;=\boxed{
+\frac{m}{|v&apos;|_2}(I-uu^\top)g
+}
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;原始权重梯度可以正交分解为：
+$$
+g=\underbrace{uu^\top g}&lt;em&gt;{g&lt;/em&gt;{\parallel}}
++\underbrace{(I-uu^\top)g}&lt;em&gt;{g&lt;/em&gt;{\perp}}
+$$&lt;/p&gt;
+&lt;p&gt;其中，$g_{\parallel}$ 平行于当前权重方向，$g_{\perp}$ 垂直于当前权重方向。所以，DoRA 的幅度梯度取平行分量的标量投影，而对垂直分量进行缩放就可以得到方向梯度。这可以减弱梯度方差的不均衡，进而有利于优化。&lt;/p&gt;
+&lt;h3&gt;3.3 幅度与方向负相关&lt;/h3&gt;
+&lt;p&gt;假设存在两个权重更新场景 $S_1$ 和 $S_2$，满足：&lt;/p&gt;
+&lt;p&gt;$$
+|\Delta w_{S_1}|&lt;em&gt;2=|\Delta w&lt;/em&gt;{S_2}|&lt;em&gt;2,
+\qquad
+\Delta D&lt;/em&gt;{S_1}&amp;lt;\Delta D_{S_2}
+$$&lt;/p&gt;
+&lt;p&gt;在小幅更新的条件下，$S_1$ 具有较小的方向变化，因此其更新向量的径向分量更大。假设两个场景采用相同学习率的普通梯度下降，即 $\Delta w=-\eta g$，则：&lt;/p&gt;
+&lt;p&gt;$$
+|g_{S_1}|&lt;em&gt;2=|g&lt;/em&gt;{S_2}|&lt;em&gt;2,
+\qquad
+|\cos(g&lt;/em&gt;{S_1},w&apos;)|&amp;gt;|\cos(g_{S_2},w&apos;)|
+$$&lt;/p&gt;
+&lt;p&gt;又由于初始化时 $w&apos;=v&apos;=w_0$，余弦相似度满足：&lt;/p&gt;
+&lt;p&gt;$$
+\cos(g,w&apos;)=\cos(g,v&apos;)
+$$&lt;/p&gt;
+&lt;p&gt;将幅度梯度进一步改写：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\nabla_m\mathcal L
+&amp;amp;=\frac{v&apos;^\top g}{|v&apos;|_2}\
+&amp;amp;=\frac{v&apos;^\top g}{|v&apos;|_2|g|_2}\cdot|g|_2\
+&amp;amp;=|g|_2\cos(g,v&apos;)
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;因此：&lt;/p&gt;
+&lt;p&gt;$$
+|g_{S_1}|&lt;em&gt;2|\cos(g&lt;/em&gt;{S_1},v&apos;)|&lt;/p&gt;
+&lt;blockquote&gt;&lt;/blockquote&gt;
+&lt;p&gt;|g_{S_2}|&lt;em&gt;2|\cos(g&lt;/em&gt;{S_2},v&apos;)|
+$$&lt;/p&gt;
+&lt;p&gt;即&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+|\nabla_m^{S_1}\mathcal L|&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;|\nabla_m^{S_2}\mathcal L|
+}
+$$&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;p&gt;因此，方向变化较小的场景具有较大的幅度梯度；反之，较大的方向变化对应较小的幅度梯度。&lt;/p&gt;
+&lt;h2&gt;4. 训练开销的降低&lt;/h2&gt;
+&lt;p&gt;对于 LoRA，由于 $W&apos;=W_0+\Delta W=W_0+BA$，有&lt;/p&gt;
+&lt;p&gt;$$
+\nabla_{W&apos;}\mathcal L=\nabla_{\Delta W}\mathcal L
+$$&lt;/p&gt;
+&lt;p&gt;而对于 DoRA，&lt;/p&gt;
+&lt;p&gt;$$
+W&apos;=m\odot\frac{V&apos;}{|V&apos;|_c},
+\qquad V&apos;=W_0+BA
+$$&lt;/p&gt;
+&lt;p&gt;考察单个权重列向量，其方向梯度可以展开为：&lt;/p&gt;
+&lt;p&gt;$$
+\nabla_{v&apos;}\mathcal L
+=\underbrace{
+\frac{m}{|v&apos;|&lt;em&gt;2}\nabla&lt;/em&gt;{w&apos;}\mathcal L
+}&lt;em&gt;{\text{分子梯度路径}}
+-\underbrace{
+\frac{mv&apos;v&apos;^\top}{|v&apos;|&lt;em&gt;2^3}\nabla&lt;/em&gt;{w&apos;}\mathcal L
+}&lt;/em&gt;{\text{分母梯度路径}}
+$$&lt;/p&gt;
+&lt;p&gt;所以其反向传播需要考虑两条梯度路径，而且需要保留额外的中间结果，从而增加训练显存开销。&lt;/p&gt;
+&lt;p&gt;为降低开销，我们令：&lt;/p&gt;
+&lt;p&gt;$$
+C=\operatorname{sg}(|V&apos;|_c)
+$$&lt;/p&gt;
+&lt;p&gt;其中，$\operatorname{sg}$ 表示停止梯度传播。&lt;/p&gt;
+&lt;p&gt;因此，&lt;/p&gt;
+&lt;p&gt;$$
+W&apos;=m\odot\frac{V&apos;}{C}
+\quad\Longrightarrow\quad
+\boxed{
+\widetilde{\nabla}&lt;em&gt;{V&apos;}\mathcal L
+=\frac{m}{C}\odot\nabla&lt;/em&gt;{W&apos;}\mathcal L
+}
+$$&lt;/p&gt;
+&lt;p&gt;从而降低了显存开销。&lt;/p&gt;
+&lt;h2&gt;参考文献&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;Liu et al. (2024). &lt;a href=&quot;https://arxiv.org/abs/2402.09353&quot;&gt;DoRA: Weight-Decomposed Low-Rank Adaptation&lt;/a&gt;. ICML 2024.&lt;/li&gt;
+&lt;li&gt;Hu et al. (2022). &lt;a href=&quot;https://arxiv.org/abs/2106.09685&quot;&gt;LoRA: Low-Rank Adaptation of Large Language Models&lt;/a&gt;. ICLR 2022.&lt;/li&gt;
+&lt;li&gt;Salimans, T., &amp;amp; Kingma, D. P. (2016). &lt;a href=&quot;https://arxiv.org/abs/1602.07868&quot;&gt;Weight Normalization: A Simple Reparameterization to Accelerate Training of Deep Neural Networks&lt;/a&gt;. NeurIPS 2016.&lt;/li&gt;
+&lt;li&gt;Sung, Y.-L., Cho, J., &amp;amp; Bansal, M. (2022). &lt;a href=&quot;https://arxiv.org/abs/2112.06825&quot;&gt;VL-Adapter: Parameter-Efficient Transfer Learning for Vision-and-Language Tasks&lt;/a&gt;. CVPR 2022.&lt;/li&gt;
+&lt;/ol&gt;
 </content:encoded></item><item><title>从零开始的PEFT（二）——QLoRA</title><link>https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%BA%8Cqlora/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%BA%8Cqlora/</guid><description>从量化基础出发，梳理 NF4、分块量化、双重量化，以及 QLoRA 的前向与反向传播。</description><pubDate>Wed, 16 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;从零开始的PEFT（二）——QLoRA&lt;/h1&gt;
 &lt;h2&gt;1. 量化基础&lt;/h2&gt;
 &lt;h3&gt;1.1 数值表示&lt;/h3&gt;

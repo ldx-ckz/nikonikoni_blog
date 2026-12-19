@@ -5,7 +5,7 @@
   <link href="https://miku.nikonikoni.blog/" rel="alternate" type="text/html"/>
   <link href="https://miku.nikonikoni.blog/atom.xml" rel="self" type="application/atom+xml"/>
   <id>https://miku.nikonikoni.blog/</id>
-  <updated>2026-12-17T15:03:08.313Z</updated>
+  <updated>2026-12-19T15:44:57.533Z</updated>
   <language>zh_CN</language>
   <entry>
     <title>非对称裁剪与动态采样：DAPO</title>
@@ -554,6 +554,252 @@ $$</p>
 <li>Shao, Z., et al. (2024). <em>DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models</em>. <a href="https://arxiv.org/abs/2402.03300">arXiv:2402.03300</a>.</li>
 <li>Schulman, J., et al. (2017). <em>Proximal Policy Optimization Algorithms</em>. <a href="https://arxiv.org/abs/1707.06347">arXiv:1707.06347</a>.</li>
 </ul>
+]]></content>
+    <author>
+      <name>nikonikoni</name>
+    </author>
+    <category term="LLM"></category>
+  </entry>
+  <entry>
+    <title>从零开始的PEFT（三）—— DoRA</title>
+    <link href="https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%89-dora/" rel="alternate" type="text/html"/>
+    <id>https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%89-dora/</id>
+    <published>2026-12-16T00:00:00.000Z</published>
+    <updated>2026-12-16T00:00:00.000Z</updated>
+    <summary>从 LoRA 的学习局限性出发，探究 DoRA 如何通过权重的幅度与方向解耦，提升低秩的表达能力与优化效率。</summary>
+    <content type="html"><![CDATA[<h1>从零开始的PEFT（三）—— DoRA</h1>
+<h2>1. LoRA 的局限性</h2>
+<p>LoRA 基于权重更新矩阵具有较低内在秩的假设，将微调后的权重表示为：</p>
+<p>$$
+W'=W_0+\Delta W=W_0+BA
+$$</p>
+<p>其中，$W_0\in\mathbb R^{d\times k}$ 为冻结的预训练权重，$B\in\mathbb R^{d\times r}$、$A\in\mathbb R^{r\times k}$ 为可训练参数。</p>
+<p>由于 $r\ll\min(d,k)$，有</p>
+<p>$$
+\operatorname{rank}(\Delta W)=\operatorname{rank}(BA)\le r
+$$</p>
+<p>这限制了 LoRA 的表达能力。然而，LoRA 与全量微调（FT）的差异是否仅仅来自低秩约束？我们从权重的优化方向入手，进一步分析二者的学习模式。</p>
+<h3>1.1 权重分解</h3>
+<p>借鉴 Weight Normalization 的思想，对于权重矩阵</p>
+<p>$$
+W=[w_1,w_2,\ldots,w_k]\in\mathbb R^{d\times k}
+$$</p>
+<p>将每个非零列向量分解为幅度和方向：</p>
+<p>$$
+w_n=m_n\frac{v_n}{|v_n|_2}
+$$</p>
+<p>因此，整个权重矩阵可以表示为：</p>
+<p>$$
+W=m\odot\frac{V}{|V|_c}
+=|W|_c\odot\frac{W}{|W|_c}
+$$</p>
+<p>其中，$m\in\mathbb R^{1\times k}$ 为幅度向量，$V\in\mathbb R^{d\times k}$ 为方向参数矩阵，$\odot$ 表示广播后的逐元素乘法，$|\cdot|_c$ 表示沿矩阵的每一列计算 L2 范数。归一化后的方向矩阵每一列均为单位向量。</p>
+<p>通过这种重新参数化，可以分别衡量微调过程中权重的幅度变化和方向变化。</p>
+<h3>1.2 幅度差异与方向差异</h3>
+<p>设 $W_{\mathrm{FT}}^t$ 为第 $t$ 个训练阶段全量微调后的权重。</p>
+<p><strong>幅度差异</strong>定义为：
+$$
+\Delta M_{\mathrm{FT}}^t
+=\frac{1}{k}\sum_{n=1}^k
+\left|m_{\mathrm{FT}}^{n,t}-m_0^n\right|
+$$</p>
+<p>其中，$m_{\mathrm{FT}}^{n,t}$ 和 $m_0^n$ 分别表示微调后和微调前第 $n$ 列权重的幅度。</p>
+<p><strong>方向差异</strong>定义为：
+$$
+\Delta D_{\mathrm{FT}}^t
+=\frac{1}{k}\sum_{n=1}^k
+\left(1-\cos(v_{\mathrm{FT}}^{n,t},w_0^n)\right)
+$$</p>
+<p>其中，$v_{\mathrm{FT}}^{n,t}$ 和 $w_0^n$ 分别为微调后的方向参数与预训练权重的第 $n$ 列。</p>
+<p>同理，也可以对合并后的 LoRA 权重计算 $\Delta M_{\mathrm{LoRA}}^t$ 和 $\Delta D_{\mathrm{LoRA}}^t$。</p>
+<h3>1.3 学习模式的差异</h3>
+<p>DoRA 原论文以 VL-BART 为研究对象，对不同层、不同训练阶段的 Query 和 Value 权重矩阵进行分解分析。在 Query 权重的实验中：</p>
+<ul>
+<li>FT：$\Delta M$ 与 $\Delta D$ 呈负相关，相关系数为 $-0.62$；</li>
+<li>LoRA：$\Delta M$ 与 $\Delta D$ 呈正相关，相关系数为 $0.83$。</li>
+</ul>
+<p>FT 能够在方向变化较小的情况下显著调整幅度，反之亦然；而 LoRA 的幅度与方向变化往往同步增减。</p>
+<p>因此，我们设想，是否可以**将两种学习任务分离，使低秩参数专注于方向更新，并使用独立参数学习幅度呢？**这就是DoRA的核心思想。</p>
+<h2>2. DoRA 的训练机制</h2>
+<h3>2.1 幅度与方向的学习</h3>
+<p>首先，将预训练权重分解为：</p>
+<p>$$
+W_0=m_0\odot\frac{V_0}{|V_0|_c},
+\qquad m_0=|W_0|_c,\quad V_0=W_0
+$$</p>
+<p>由于直接优化方向矩阵 $V_0$ 仍然需要大量参数，DoRA 将其冻结，并利用低秩矩阵表示方向增量 $\Delta V=BA$：</p>
+<p>$$
+\boxed{
+W'=m\odot\frac{V_0+\Delta V}{|V_0+\Delta V|_c}
+=m\odot\frac{W_0+BA}{|W_0+BA|_c}
+}
+$$</p>
+<p>其中，$m,B,A$ 均为可训练参数。初始化时令 $m=m_0$，$A$ 随机初始化，$B=0$，从而保证微调开始前 $W'=W_0$。</p>
+<p>考察 $W'$ 的第 $n$ 个列向量，其中 $a_n$ 为 $A$ 的第 $n$ 列：</p>
+<p>$$
+w_n'=m_n\frac{w_{0,n}+Ba_n}{|w_{0,n}+Ba_n|_2}
+$$</p>
+<p>当 $m_n&gt;0$ 时，</p>
+<p>$$
+|w_n'|<em>2=m_n,\qquad
+\frac{w_n'}{|w_n'|<em>2}
+=\frac{w</em>{0,n}+Ba_n}{|w</em>{0,n}+Ba_n|_2}
+$$</p>
+<p>由此可见，<strong>幅度学习通过改变 $m_n$ 实现，方向学习通过改变 $Ba_n$ 实现。</strong></p>
+<h3>2.2 表达能力分析</h3>
+<p>定义对角矩阵：</p>
+<p>$$
+S=\operatorname{diag}\left(\frac{m}{|W_0+BA|_c}\right)
+$$</p>
+<p>则</p>
+<p>$$
+W'=(W_0+BA)S
+$$</p>
+<p>因此，DoRA 的实际权重更新矩阵为：</p>
+<p>$$
+\boxed{
+\Delta W_{\mathrm{DoRA}}
+=W'-W_0=W_0(S-I)+BAS
+}
+$$</p>
+<p>虽然 $\operatorname{rank}(BAS)\le r$，但 $W_0(S-I)$ 的秩不一定小于等于 $r$，因此 DoRA 的最终权重更新矩阵的秩也不一定受 $r$ 限制，从而缓解其低秩的表达能力受限问题。</p>
+<h2>3. DoRA 的梯度分析</h2>
+<h3>3.1 梯度推导</h3>
+<p>为简化推导，考虑单个权重列向量。令 $v'=v_0+\Delta v$，并记</p>
+<p>$$
+w'=m\frac{v'}{|v'|_2}=mu,
+\qquad
+u=\frac{v'}{|v'|<em>2},
+\qquad
+g=\nabla</em>{w'}\mathcal L
+$$</p>
+<p><strong>（1）幅度梯度</strong></p>
+<p>根据链式法则：</p>
+<p>$$
+\begin{aligned}
+\nabla_m\mathcal L
+&amp;=\left(\frac{\partial w'}{\partial m}\right)^\top
+\nabla_{w'}\mathcal L\
+&amp;=\frac{v'^\top g}{|v'|_2}\
+&amp;=\boxed{u^\top g}
+\end{aligned}
+$$</p>
+<p>即幅度梯度为 $g$ 在单位方向向量 $u$ 上的投影。</p>
+<p><strong>（2）方向梯度</strong></p>
+<p>首先对单位方向向量求微分：</p>
+<p>$$
+\mathrm d\left(\frac{v'}{|v'|_2}\right)
+=\frac{\mathrm dv'}{|v'|_2}
+-\frac{v'v'^\top\mathrm dv'}{|v'|_2^3}
+$$</p>
+<p>因此，固定 $m$ 时的 Jacobian 矩阵为：</p>
+<p>$$
+\frac{\partial w'}{\partial v'}
+=\frac{m}{|v'|_2}
+\left(I-\frac{v'v'^\top}{|v'|_2^2}\right)
+$$</p>
+<p>由于该矩阵是对称的，根据链式法则有：</p>
+<p>$$
+\begin{aligned}
+\nabla_{v'}\mathcal L
+&amp;=\frac{m}{|v'|_2}
+\left(I-\frac{v'v'^\top}{|v'|_2^2}\right)g\
+&amp;=\boxed{
+\frac{m}{|v'|_2}(I-uu^\top)g
+}
+\end{aligned}
+$$</p>
+<p>原始权重梯度可以正交分解为：
+$$
+g=\underbrace{uu^\top g}<em>{g</em>{\parallel}}
++\underbrace{(I-uu^\top)g}<em>{g</em>{\perp}}
+$$</p>
+<p>其中，$g_{\parallel}$ 平行于当前权重方向，$g_{\perp}$ 垂直于当前权重方向。所以，DoRA 的幅度梯度取平行分量的标量投影，而对垂直分量进行缩放就可以得到方向梯度。这可以减弱梯度方差的不均衡，进而有利于优化。</p>
+<h3>3.3 幅度与方向负相关</h3>
+<p>假设存在两个权重更新场景 $S_1$ 和 $S_2$，满足：</p>
+<p>$$
+|\Delta w_{S_1}|<em>2=|\Delta w</em>{S_2}|<em>2,
+\qquad
+\Delta D</em>{S_1}&lt;\Delta D_{S_2}
+$$</p>
+<p>在小幅更新的条件下，$S_1$ 具有较小的方向变化，因此其更新向量的径向分量更大。假设两个场景采用相同学习率的普通梯度下降，即 $\Delta w=-\eta g$，则：</p>
+<p>$$
+|g_{S_1}|<em>2=|g</em>{S_2}|<em>2,
+\qquad
+|\cos(g</em>{S_1},w')|&gt;|\cos(g_{S_2},w')|
+$$</p>
+<p>又由于初始化时 $w'=v'=w_0$，余弦相似度满足：</p>
+<p>$$
+\cos(g,w')=\cos(g,v')
+$$</p>
+<p>将幅度梯度进一步改写：</p>
+<p>$$
+\begin{aligned}
+\nabla_m\mathcal L
+&amp;=\frac{v'^\top g}{|v'|_2}\
+&amp;=\frac{v'^\top g}{|v'|_2|g|_2}\cdot|g|_2\
+&amp;=|g|_2\cos(g,v')
+\end{aligned}
+$$</p>
+<p>因此：</p>
+<p>$$
+|g_{S_1}|<em>2|\cos(g</em>{S_1},v')|</p>
+<blockquote></blockquote>
+<p>|g_{S_2}|<em>2|\cos(g</em>{S_2},v')|
+$$</p>
+<p>即</p>
+<p>$$
+\boxed{
+|\nabla_m^{S_1}\mathcal L|</p>
+<blockquote>
+<p>|\nabla_m^{S_2}\mathcal L|
+}
+$$</p>
+</blockquote>
+<p>因此，方向变化较小的场景具有较大的幅度梯度；反之，较大的方向变化对应较小的幅度梯度。</p>
+<h2>4. 训练开销的降低</h2>
+<p>对于 LoRA，由于 $W'=W_0+\Delta W=W_0+BA$，有</p>
+<p>$$
+\nabla_{W'}\mathcal L=\nabla_{\Delta W}\mathcal L
+$$</p>
+<p>而对于 DoRA，</p>
+<p>$$
+W'=m\odot\frac{V'}{|V'|_c},
+\qquad V'=W_0+BA
+$$</p>
+<p>考察单个权重列向量，其方向梯度可以展开为：</p>
+<p>$$
+\nabla_{v'}\mathcal L
+=\underbrace{
+\frac{m}{|v'|<em>2}\nabla</em>{w'}\mathcal L
+}<em>{\text{分子梯度路径}}
+-\underbrace{
+\frac{mv'v'^\top}{|v'|<em>2^3}\nabla</em>{w'}\mathcal L
+}</em>{\text{分母梯度路径}}
+$$</p>
+<p>所以其反向传播需要考虑两条梯度路径，而且需要保留额外的中间结果，从而增加训练显存开销。</p>
+<p>为降低开销，我们令：</p>
+<p>$$
+C=\operatorname{sg}(|V'|_c)
+$$</p>
+<p>其中，$\operatorname{sg}$ 表示停止梯度传播。</p>
+<p>因此，</p>
+<p>$$
+W'=m\odot\frac{V'}{C}
+\quad\Longrightarrow\quad
+\boxed{
+\widetilde{\nabla}<em>{V'}\mathcal L
+=\frac{m}{C}\odot\nabla</em>{W'}\mathcal L
+}
+$$</p>
+<p>从而降低了显存开销。</p>
+<h2>参考文献</h2>
+<ol>
+<li>Liu et al. (2024). <a href="https://arxiv.org/abs/2402.09353">DoRA: Weight-Decomposed Low-Rank Adaptation</a>. ICML 2024.</li>
+<li>Hu et al. (2022). <a href="https://arxiv.org/abs/2106.09685">LoRA: Low-Rank Adaptation of Large Language Models</a>. ICLR 2022.</li>
+<li>Salimans, T., &amp; Kingma, D. P. (2016). <a href="https://arxiv.org/abs/1602.07868">Weight Normalization: A Simple Reparameterization to Accelerate Training of Deep Neural Networks</a>. NeurIPS 2016.</li>
+<li>Sung, Y.-L., Cho, J., &amp; Bansal, M. (2022). <a href="https://arxiv.org/abs/2112.06825">VL-Adapter: Parameter-Efficient Transfer Learning for Vision-and-Language Tasks</a>. CVPR 2022.</li>
+</ol>
 ]]></content>
     <author>
       <name>nikonikoni</name>
