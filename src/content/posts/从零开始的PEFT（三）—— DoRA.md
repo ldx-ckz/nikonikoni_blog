@@ -2,7 +2,7 @@
 title: 从零开始的PEFT（三）—— DoRA
 image: /assets/post-card/post-card-44-v20261213.jpg
 cardImagePosition: center 20%
-published: 2026-12-16
+published: 2026-12-19
 description: 从 LoRA 的学习局限性出发，探究 DoRA 如何通过权重的幅度与方向解耦，提升低秩的表达能力与优化效率。
 tags:
   - Fine-tuning
