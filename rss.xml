@@ -231,6 +231,344 @@ $$&lt;/p&gt;
 &lt;li&gt;Salimans, T., &amp;amp; Kingma, D. P. (2016). &lt;a href=&quot;https://arxiv.org/abs/1602.07868&quot;&gt;Weight Normalization: A Simple Reparameterization to Accelerate Training of Deep Neural Networks&lt;/a&gt;. NeurIPS 2016.&lt;/li&gt;
 &lt;li&gt;Sung, Y.-L., Cho, J., &amp;amp; Bansal, M. (2022). &lt;a href=&quot;https://arxiv.org/abs/2112.06825&quot;&gt;VL-Adapter: Parameter-Efficient Transfer Learning for Vision-and-Language Tasks&lt;/a&gt;. CVPR 2022.&lt;/li&gt;
 &lt;/ol&gt;
+</content:encoded></item><item><title>从零开始的PEFT（四）—— PiSSA</title><link>https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E5%9B%9B-pissa/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E5%9B%9B-pissa/</guid><description>从 LoRA 的随机初始化局限性出发，分析 PiSSA 基于SVD的训练机制、梯度更新特性及 QPiSSA 的量化优势。</description><pubDate>Sat, 19 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;从零开始的PEFT（四）—— PiSSA&lt;/h1&gt;
+&lt;h2&gt;1. LoRA 的局限性&lt;/h2&gt;
+&lt;p&gt;设预训练权重矩阵 $W\in\mathbb R^{m\times n}$，LoRA 的前向传播为：&lt;/p&gt;
+&lt;p&gt;$$
+Y=XW&apos;=X(W+AB)
+$$&lt;/p&gt;
+&lt;p&gt;其中 $A\in\mathbb R^{m\times r}$，$B\in\mathbb R^{r\times n}$，$r\ll\min(m,n)$。冻结 $W$，初始化 $A_{0,ij}\overset{\mathrm{i.i.d.}}{\sim}\mathcal N(0,\tau^2)$，$B_0=0$，使得初始有效权重 $W&apos;_0=W$。&lt;/p&gt;
+&lt;p&gt;记有效权重的梯度为：&lt;/p&gt;
+&lt;p&gt;$$
+G:=\nabla_{W&apos;}\mathcal L=X^\top\nabla_Y\mathcal L
+$$&lt;/p&gt;
+&lt;p&gt;由链式法则可得：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{cases}
+\nabla_A\mathcal L=GB^\top\
+\nabla_B\mathcal L=A^\top G
+\end{cases}
+\quad\Longrightarrow\quad
+\begin{cases}
+\left.\nabla_A\mathcal L\right|&lt;em&gt;{t=0}=0\
+\left.\nabla_B\mathcal L\right|&lt;/em&gt;{t=0}=A_0^\top G
+\end{cases}
+$$&lt;/p&gt;
+&lt;p&gt;为便于分析，我们接下来均以普通梯度下降为例，学习率均为 $\eta$。那么，第一次更新后：&lt;/p&gt;
+&lt;p&gt;$$
+A_1=A_0,\qquad B_1=-\eta A_0^\top G
+$$&lt;/p&gt;
+&lt;p&gt;因此，LoRA 与全量微调（FT）的首次权重更新分别为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+\Delta W_1^{\mathrm{LoRA}}=-\eta A_0A_0^\top G
+}
+\qquad
+\boxed{
+\Delta W_1^{\mathrm{FT}}=-\eta G
+}
+$$&lt;/p&gt;
+&lt;p&gt;由于 $\operatorname{rank}(A_0A_0^\top)\leq r$，LoRA 的首次更新被限制在随机矩阵 $A_0$ 的列空间内，且这一空间并未利用预训练权重 $W$ 的信息。&lt;/p&gt;
+&lt;p&gt;由此我们设想：能否在训练开始时，直接从预训练权重 $W$ 中提取对其线性变换贡献较大的低秩部分，对其进行微调，从而缓解随机初始化带来的更新限制？&lt;/p&gt;
+&lt;p&gt;这便是 PiSSA 的基本思想。&lt;/p&gt;
+&lt;h2&gt;2. PiSSA 的训练机制&lt;/h2&gt;
+&lt;h3&gt;2.1 奇异值分解（SVD）&lt;/h3&gt;
+&lt;p&gt;对预训练权重矩阵 $W$ 进行奇异值分解：&lt;/p&gt;
+&lt;p&gt;$$
+W=U\Sigma V^\top
+=\sum_{i=1}^{p}\sigma_i u_i v_i^\top
+$$&lt;/p&gt;
+&lt;p&gt;其中 $p=\min(m,n)$，$U,V$ 的列向量分别为左右奇异向量，$\sigma_1\geq\sigma_2\geq\cdots\geq\sigma_p\geq0$ 为奇异值。&lt;/p&gt;
+&lt;p&gt;对于输入行向量 $x$，有：&lt;/p&gt;
+&lt;p&gt;$$
+xW=\sum_{i=1}^{p}\sigma_i(xu_i)v_i^\top
+$$&lt;/p&gt;
+&lt;p&gt;即输入在 $u_i$ 方向上的分量被映射到 $v_i$ 方向，并放大 $\sigma_i$ 倍。因此，$\sigma_i$ 越大，$W$ 对应方向的线性变换作用越强。&lt;/p&gt;
+&lt;p&gt;取前 $r$ 个奇异成分，将 $W$ 分解为主成分矩阵与残差矩阵：&lt;/p&gt;
+&lt;p&gt;$$
+W=
+\underbrace{\sum_{i=1}^{r}\sigma_i u_i v_i^\top}&lt;em&gt;{W&lt;/em&gt;{\mathrm{pri}}}
++
+\underbrace{\sum_{i=r+1}^{p}\sigma_i u_i v_i^\top}&lt;em&gt;{W&lt;/em&gt;{\mathrm{res}}}
+$$&lt;/p&gt;
+&lt;p&gt;$W_{\mathrm{pri}}$ 对应较大的奇异值，$W_{\mathrm{res}}$ 对应剩余较小的奇异值。&lt;/p&gt;
+&lt;p&gt;根据 Eckart–Young–Mirsky 定理，截断 SVD 得到的 $W_{\mathrm{pri}}$ 是 Frobenius 范数下的最优秩不超过 $r$ 的近似：&lt;/p&gt;
+&lt;p&gt;$$
+W_{\mathrm{pri}}\in
+\underset{\operatorname{rank}(M)\leq r}{\arg\min}
+|W-M|_F
+$$&lt;/p&gt;
+&lt;p&gt;其近似误差为：&lt;/p&gt;
+&lt;p&gt;$$
+|W-W_{\mathrm{pri}}|&lt;em&gt;F^2
+=|W&lt;/em&gt;{\mathrm{res}}|&lt;em&gt;F^2
+=\sum&lt;/em&gt;{i=r+1}^{p}\sigma_i^2
+$$&lt;/p&gt;
+&lt;h3&gt;2.2 初始化与训练&lt;/h3&gt;
+&lt;p&gt;令 $U_r,V_r$ 为前 $r$ 个左右奇异向量构成的矩阵，$\Sigma_r=\operatorname{diag}(\sigma_1,\ldots,\sigma_r)$。PiSSA 初始化低秩矩阵：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+A_0=U_r\Sigma_r^{1/2},\qquad
+B_0=\Sigma_r^{1/2}V_r^\top
+}
+$$&lt;/p&gt;
+&lt;p&gt;于是：&lt;/p&gt;
+&lt;p&gt;$$
+A_0B_0=U_r\Sigma_rV_r^\top=W_{\mathrm{pri}}
+$$&lt;/p&gt;
+&lt;p&gt;冻结残差矩阵 $W_{\mathrm{res}}=W-A_0B_0$，仅训练 $A,B$，前向传播为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+Y=X(W_{\mathrm{res}}+AB)
+}
+$$&lt;/p&gt;
+&lt;p&gt;初始化时，$W&apos;&lt;em&gt;0=W&lt;/em&gt;{\mathrm{res}}+A_0B_0=W$，与 LoRA 一样保持预训练模型的初始输出不变。&lt;/p&gt;
+&lt;p&gt;不同之处在于，LoRA 的 adapter 从随机矩阵与零矩阵开始学习，而 PiSSA 的 adapter 已包含 $W$ 的主要奇异成分。&lt;/p&gt;
+&lt;h3&gt;2.3 权重更新的秩&lt;/h3&gt;
+&lt;p&gt;PiSSA 在第 $t$ 步相对于预训练权重 $W$ 的更新为：&lt;/p&gt;
+&lt;p&gt;$$
+\Delta W_{\mathrm{PiSSA}}
+=W_{\mathrm{res}}+A_tB_t-W
+=A_tB_t-A_0B_0
+$$&lt;/p&gt;
+&lt;p&gt;由矩阵秩的性质：&lt;/p&gt;
+&lt;p&gt;$$
+\operatorname{rank}(\Delta W_{\mathrm{PiSSA}})
+\leq\operatorname{rank}(A_tB_t)
++\operatorname{rank}(A_0B_0)
+\leq 2r
+$$&lt;/p&gt;
+&lt;p&gt;相比之下，$\operatorname{rank}(\Delta W_{\mathrm{LoRA}})\leq r$。因此，在可训练参数量相同的情况下，PiSSA 的权重更新具有更高的秩上界。&lt;/p&gt;
+&lt;p&gt;同时，可以将 PiSSA 的权重更新改写为：&lt;/p&gt;
+&lt;h1&gt;$$
+\Delta W_{\mathrm{PiSSA}}&lt;/h1&gt;
+&lt;p&gt;\underbrace{
+\begin{bmatrix}A_t&amp;amp;A_0\end{bmatrix}
+}&lt;em&gt;{\widetilde A}
+\underbrace{
+\begin{bmatrix}B_t\-B_0\end{bmatrix}
+}&lt;/em&gt;{\widetilde B}
+$$&lt;/p&gt;
+&lt;p&gt;其中 $\widetilde A\in\mathbb R^{m\times 2r}$，$\widetilde B\in\mathbb R^{2r\times n}$，于是：&lt;/p&gt;
+&lt;p&gt;$$
+W&apos;=W+\widetilde A\widetilde B
+$$&lt;/p&gt;
+&lt;p&gt;即训练后的 PiSSA 可以视为秩参数为 $2r$ 的 LoRA adapter 。&lt;/p&gt;
+&lt;h2&gt;3. PiSSA 的梯度分析&lt;/h2&gt;
+&lt;h3&gt;3.1 初始权重更新&lt;/h3&gt;
+&lt;p&gt;PiSSA 与 LoRA 的矩阵梯度形式相同，但由于初始化方式不同，在 $t=0$ 时：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{cases}
+\left.\nabla_A\mathcal L\right|&lt;em&gt;{t=0}
+=GV_r\Sigma_r^{1/2}\
+\left.\nabla_B\mathcal L\right|&lt;/em&gt;{t=0}
+=\Sigma_r^{1/2}U_r^\top G
+\end{cases}
+$$&lt;/p&gt;
+&lt;p&gt;两者均可在第一次迭代时获得非零梯度，而 LoRA 初始化时只有 $B$ 获得非零梯度。&lt;/p&gt;
+&lt;p&gt;为进一步分析权重更新方向，设一次梯度下降后：&lt;/p&gt;
+&lt;p&gt;$$
+A&apos;=A-\eta GB^\top,\qquad
+B&apos;=B-\eta A^\top G
+$$&lt;/p&gt;
+&lt;p&gt;则有效权重的单步变化为：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\delta W
+&amp;amp;=A&apos;B&apos;-AB\
+&amp;amp;=-\eta(AA^\top G+GB^\top B)
++\eta^2GB^\top A^\top G\
+&amp;amp;\approx-\eta(AA^\top G+GB^\top B)
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;忽略学习率的二阶项，代入 PiSSA 的初始化矩阵，可得首次更新：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\delta W_{\mathrm{PiSSA}}
+&amp;amp;\approx-\eta
+\left(U_r\Sigma_rU_r^\top G+
+GV_r\Sigma_rV_r^\top\right)\
+&amp;amp;=-\eta\sum_{i=1}^{r}\sigma_i
+\left(u_i u_i^\top G+Gv_i v_i^\top\right)
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;其中，$u_i u_i^\top G$ 将梯度的列向量投影到左奇异向量方向，$Gv_i v_i^\top$ 将梯度的行向量投影到右奇异向量方向，两者均由对应的奇异值 $\sigma_i$ 加权。&lt;/p&gt;
+&lt;h3&gt;3.2 奇异向量坐标系下的更新&lt;/h3&gt;
+&lt;p&gt;将 $U,V$ 分别补全为正交基：&lt;/p&gt;
+&lt;p&gt;$$
+\bar U=[u_1,\ldots,u_m]\in\mathbb R^{m\times m},
+\qquad
+\bar V=[v_1,\ldots,v_n]\in\mathbb R^{n\times n}
+$$&lt;/p&gt;
+&lt;p&gt;定义梯度在该坐标系下的表示：&lt;/p&gt;
+&lt;p&gt;$$
+\widetilde G=\bar U^\top G\bar V,
+\qquad
+\widetilde G_{ij}=u_i^\top Gv_j
+$$&lt;/p&gt;
+&lt;p&gt;相应地，原始梯度可以展开为：&lt;/p&gt;
+&lt;p&gt;$$
+G=\sum_{i=1}^{m}\sum_{j=1}^{n}
+\widetilde G_{ij}u_iv_j^\top
+$$&lt;/p&gt;
+&lt;p&gt;令 $\delta\widetilde W=\bar U^\top\delta W\bar V$，并定义对角矩阵：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+D_U&amp;amp;=\operatorname{diag}(\sigma_1,\ldots,\sigma_r,0,\ldots,0)
+\in\mathbb R^{m\times m}\
+D_V&amp;amp;=\operatorname{diag}(\sigma_1,\ldots,\sigma_r,0,\ldots,0)
+\in\mathbb R^{n\times n}
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;因此 $U_r\Sigma_r U_r^\top=\bar U D_U\bar U^\top$，$V_r\Sigma_rV_r^\top=\bar V D_V\bar V^\top$。将 PiSSA 的首次更新表示在奇异向量基下：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\delta\widetilde W_{\mathrm{PiSSA}}
+&amp;amp;\approx-\eta\bar U^\top
+\left(\bar U D_U\bar U^\top G+
+G\bar V D_V\bar V^\top\right)\bar V\
+&amp;amp;=-\eta(D_U\widetilde G+\widetilde G D_V)
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;令截断奇异值：&lt;/p&gt;
+&lt;p&gt;$$
+\widehat\sigma_k=
+\begin{cases}
+\sigma_k,&amp;amp;k\leq r\
+0,&amp;amp;k&amp;gt;r
+\end{cases}
+$$&lt;/p&gt;
+&lt;p&gt;则每一个梯度分量的权重更新为：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+\delta\widetilde W^{\mathrm{PiSSA}}&lt;em&gt;{ij}
+\approx-\eta(\widehat\sigma_i+\widehat\sigma_j)
+\widetilde G&lt;/em&gt;{ij}
+}
+$$&lt;/p&gt;
+&lt;p&gt;由此可见：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;当 $i,j\leq r$ 时，梯度分量同时获得左右奇异值的加权。&lt;/li&gt;
+&lt;li&gt;当仅一侧下标不超过 $r$ 时，该梯度分量仍然可以得到更新。&lt;/li&gt;
+&lt;li&gt;当 $i,j&amp;gt;r$ 时，该分量的初始一阶更新为零。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;3.3 与 LoRA 对比&lt;/h3&gt;
+&lt;p&gt;回顾 LoRA 的首次权重更新：&lt;/p&gt;
+&lt;p&gt;$$
+\delta W_{\mathrm{LoRA}}=-\eta A_0A_0^\top G
+$$&lt;/p&gt;
+&lt;p&gt;令 $R=\bar U^\top A_0\in\mathbb R^{m\times r}$，将其转换到同一坐标系：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\delta\widetilde W_{\mathrm{LoRA}}
+&amp;amp;=-\eta\bar U^\top A_0A_0^\top G\bar V\
+&amp;amp;=-\eta(\bar U^\top A_0)(A_0^\top\bar U)
+(\bar U^\top G\bar V)\
+&amp;amp;=-\eta RR^\top\widetilde G
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;由于 $A_0$ 的元素独立同分布于 $\mathcal N(0,\tau^2)$，且 $\bar U$ 为正交矩阵，$R$ 的每一列仍服从 $\mathcal N(0,\tau^2 I_m)$，各列相互独立。&lt;/p&gt;
+&lt;p&gt;于是：&lt;/p&gt;
+&lt;p&gt;$$
+\mathbb E[(RR^\top)&lt;em&gt;{ij}]
+=\sum&lt;/em&gt;{k=1}^{r}\mathbb E[R_{ik}R_{jk}]
+=\begin{cases}
+r\tau^2,&amp;amp;i=j\
+0,&amp;amp;i\neq j
+\end{cases}
+$$&lt;/p&gt;
+&lt;p&gt;即 $\mathbb E[RR^\top]=r\tau^2I_m$。由于初始化时有效权重不变，在固定输入和梯度 $G$ 的条件下：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+\mathbb E[\delta\widetilde W^{\mathrm{LoRA}}&lt;em&gt;{ij}]
+=-\eta r\tau^2\widetilde G&lt;/em&gt;{ij}
+}
+$$&lt;/p&gt;
+&lt;p&gt;与 PiSSA 对比：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\mathbb E[\delta\widetilde W^{\mathrm{LoRA}}&lt;em&gt;{ij}]
+&amp;amp;=-\eta r\tau^2\widetilde G&lt;/em&gt;{ij}\
+\delta\widetilde W^{\mathrm{PiSSA}}&lt;em&gt;{ij}
+&amp;amp;\approx-\eta(\widehat\sigma_i+\widehat\sigma_j)
+\widetilde G&lt;/em&gt;{ij}
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;LoRA 的初始更新受到随机低秩子空间的限制，其期望中对各方向采用相同的缩放；PiSSA 则依据预训练权重的奇异值，对不同方向的更新幅度进行加权。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;由此，我们可以推断，PiSSA 可能比 LoRA 收敛得更快。&lt;/p&gt;
+&lt;h2&gt;4. QPiSSA&lt;/h2&gt;
+&lt;h3&gt;4.1 初始量化误差&lt;/h3&gt;
+&lt;p&gt;与 QLoRA 类似，PiSSA 也可以与 NF4 量化结合。记 $\operatorname{nf4}(\cdot)$ 为 NF4 量化后反量化得到的权重，adapter $A,B$ 保持较高精度。&lt;/p&gt;
+&lt;p&gt;QLoRA 的有效权重为：&lt;/p&gt;
+&lt;p&gt;$$
+W&apos;=\operatorname{nf4}(W)+AB
+$$&lt;/p&gt;
+&lt;p&gt;由于初始化时 $AB=0$，初始量化误差为：&lt;/p&gt;
+&lt;p&gt;$$
+E_{\mathrm{QLoRA}}
+=|W-\operatorname{nf4}(W)|_*
+$$&lt;/p&gt;
+&lt;p&gt;其中，$|·|_*$为核范数：&lt;/p&gt;
+&lt;p&gt;$$
+|M|&lt;em&gt;*=\operatorname{tr}(\sqrt{M^\top M})
+=\sum&lt;/em&gt;{i=1}^{\min(m,n)}\sigma_i(M)
+$$&lt;/p&gt;
+&lt;p&gt;QPiSSA 则仅对冻结的残差矩阵 $W_{\mathrm{res}}$ 进行量化：&lt;/p&gt;
+&lt;p&gt;$$
+W&apos;=\operatorname{nf4}(W_{\mathrm{res}})+AB
+$$&lt;/p&gt;
+&lt;p&gt;初始量化误差为：&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+E_{\mathrm{QPiSSA}}
+&amp;amp;=|W-(\operatorname{nf4}(W_{\mathrm{res}})+A_0B_0)|&lt;em&gt;*\
+&amp;amp;=|W&lt;/em&gt;{\mathrm{res}}-\operatorname{nf4}(W_{\mathrm{res}})|_*
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;即 QLoRA 的初始误差来自对整个预训练权重的量化，而 QPiSSA 的初始误差仅来自对残差矩阵的量化。&lt;/p&gt;
+&lt;h3&gt;4.2 残差矩阵更适合量化&lt;/h3&gt;
+&lt;p&gt;&lt;strong&gt;（1）更小的数值尺度&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;由 SVD 的性质可得：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+|W_{\mathrm{res}}|_F^2
+=|W|&lt;em&gt;F^2-\sum&lt;/em&gt;{i=1}^{r}\sigma_i^2
+}
+$$&lt;/p&gt;
+&lt;p&gt;移除主要奇异成分后，$W_{\mathrm{res}}$ 具有更小的 Frobenius 范数，即权重元素的平均平方值更小，这通常有利于降低绝对量化误差。&lt;/p&gt;
+&lt;p&gt;以分块量化为例，对一个权重块 $M_b$，设 $s_b=\max|M_b|$，$Z_b=M_b/s_b$，量化映射为 $q$，则：&lt;/p&gt;
+&lt;p&gt;$$
+M_b-\operatorname{nf4}(M_b)
+=s_b(Z_b-q(Z_b))
+$$&lt;/p&gt;
+&lt;p&gt;记整体量化误差矩阵为 $E$，则：&lt;/p&gt;
+&lt;p&gt;$$
+|E|_F^2
+=\sum_b s_b^2|Z_b-q(Z_b)|_F^2
+$$&lt;/p&gt;
+&lt;p&gt;进一步，由 Cauchy–Schwarz 不等式：&lt;/p&gt;
+&lt;p&gt;$$
+\boxed{
+|E|&lt;em&gt;F\leq|E|&lt;/em&gt;*
+\leq\sqrt{\operatorname{rank}(E)},|E|_F
+}
+$$&lt;/p&gt;
+&lt;p&gt;因此，降低量化误差的 Frobenius 范数也会降低其核范数的上界 $\sqrt{\min(m,n)}|E|_F$，这有可能降低核范数量化误差。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;（2）更加符合 NF4 的分布假设&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;在 PiSSA 原论文中，作者以 LLaMA-2-7B 第一层的 Query 权重为例，得到：&lt;/p&gt;
+&lt;p&gt;$$
+\operatorname{std}(W)=0.0135,\qquad
+\operatorname{std}(W_{\mathrm{res}})=0.0034
+$$&lt;/p&gt;
+&lt;p&gt;残差矩阵不仅具有更小的标准差，其数值分布也在该实验中更加接近正态分布。NF4 的量化码本基于正态分布的分位数构造，因此更加适合对这种权重分布进行量化。&lt;/p&gt;
+&lt;h2&gt;参考文献&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;Meng, F., Wang, Z., &amp;amp; Zhang, M. (2024). &lt;a href=&quot;https://arxiv.org/abs/2404.02948&quot;&gt;PiSSA: Principal Singular Values and Singular Vectors Adaptation of Large Language Models&lt;/a&gt;. NeurIPS 2024.&lt;/li&gt;
+&lt;li&gt;Hu, E. J., et al. (2022). &lt;a href=&quot;https://arxiv.org/abs/2106.09685&quot;&gt;LoRA: Low-Rank Adaptation of Large Language Models&lt;/a&gt;. ICLR 2022.&lt;/li&gt;
+&lt;li&gt;Dettmers, T., Pagnoni, A., Holtzman, A., &amp;amp; Zettlemoyer, L. (2023). &lt;a href=&quot;https://arxiv.org/abs/2305.14314&quot;&gt;QLoRA: Efficient Finetuning of Quantized LLMs&lt;/a&gt;. NeurIPS 2023.&lt;/li&gt;
+&lt;li&gt;Eckart, C., &amp;amp; Young, G. (1936). &lt;a href=&quot;https://doi.org/10.1007/BF02288367&quot;&gt;The Approximation of One Matrix by Another of Lower Rank&lt;/a&gt;. Psychometrika, 1, 211–218.&lt;/li&gt;
+&lt;li&gt;Mirsky, L. (1960). &lt;a href=&quot;https://doi.org/10.1093/qmath/11.1.50&quot;&gt;Symmetric Gauge Functions and Unitarily Invariant Norms&lt;/a&gt;. The Quarterly Journal of Mathematics, 11(1), 50–59.&lt;/li&gt;
+&lt;/ol&gt;
 </content:encoded></item><item><title>非对称裁剪与动态采样：DAPO</title><link>https://miku.nikonikoni.blog/posts/%E9%9D%9E%E5%AF%B9%E7%A7%B0%E8%A3%81%E5%89%AA%E4%B8%8E%E5%8A%A8%E6%80%81%E9%87%87%E6%A0%B7dapo/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/%E9%9D%9E%E5%AF%B9%E7%A7%B0%E8%A3%81%E5%89%AA%E4%B8%8E%E5%8A%A8%E6%80%81%E9%87%87%E6%A0%B7dapo/</guid><description>从 GRPO 的探索与优化局限出发，解析 DAPO 的非对称裁剪、动态采样、Token-level 策略梯度损失及超长奖励塑形机制。</description><pubDate>Thu, 17 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;非对称裁剪与动态采样：DAPO&lt;/h1&gt;
 &lt;h2&gt;一、DAPO 的目标函数&lt;/h2&gt;
 &lt;p&gt;DAPO在 GRPO 的基础上，引入非对称裁剪、动态采样、Token-level PG Loss 和 Overlong Reward Shaping，以改善长思维链 RL 训练中的探索能力、采样效率与训练稳定性。&lt;/p&gt;
@@ -2096,6 +2434,105 @@ $$&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;Schulman, J., Moritz, P., Levine, S., Jordan, M. I., &amp;amp; Abbeel, P. (2016). &lt;a href=&quot;https://arxiv.org/abs/1506.02438&quot;&gt;High-Dimensional Continuous Control Using Generalized Advantage Estimation&lt;/a&gt;. &lt;em&gt;International Conference on Learning Representations (ICLR)&lt;/em&gt;.&lt;/li&gt;
 &lt;/ul&gt;
+</content:encoded></item><item><title>从零开始的PEFT（一）——LoRA</title><link>https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%80lora/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%80lora/</guid><description>从全参数微调出发，推导 LoRA 的低秩更新与梯度计算，并分析低秩矩阵的子空间。</description><pubDate>Tue, 08 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;从零开始的PEFT（一）——LoRA&lt;/h1&gt;
+&lt;h2&gt;1. 全参数微调&lt;/h2&gt;
+&lt;p&gt;设已有一个预训练的自回归语言模型 $P_\Phi(y\mid x)$，其中 $\Phi$ 为模型参数，$x$ 为上下文，$y$ 为目标序列。给定下游任务的训练集 $\mathcal Z={(x_i,y_i)}_{i=1}^N$，微调目标为&lt;/p&gt;
+&lt;p&gt;$$
+\max_{\Phi}\sum_{(x,y)\in\mathcal Z}\sum_{t=1}^{|y|}
+\log P_\Phi(y_t\mid x,y_{&amp;lt;t}).
+$$&lt;/p&gt;
+&lt;p&gt;记预训练参数为 $\Phi_0$。从 $\Phi_0$ 出发，对负对数似然做梯度下降，得到 $\Phi^*=\Phi_0+\Delta\Phi$。全参数微调中，$|\Delta\Phi|=|\Phi_0|$，这使得每个下游任务都要训练并保存一整套参数更新，成本很高。&lt;/p&gt;
+&lt;h2&gt;2. LoRA 的方法&lt;/h2&gt;
+&lt;p&gt;我们希望用一个小参数集 $\theta$ 表示参数变化量 $\Delta\Phi=\Delta\Phi(\theta)$，使 $|\theta|\ll|\Phi_0|$。&lt;/p&gt;
+&lt;p&gt;先考虑一个简单情形。设 $\Phi_0\in\mathbb R^D$，若存在固定的投影矩阵 $P\in\mathbb R^{D\times m}$，使得 $m\ll D$ 时，参数 $\Phi=\Phi_0+P\theta$ 就能取得较好的下游任务表现，那么只需优化 $\theta\in\mathbb R^m$。&lt;/p&gt;
+&lt;p&gt;受低维更新的想法启发，LoRA 假设&lt;strong&gt;单个权重矩阵的更新量具有较低的有效秩&lt;/strong&gt;。训练时冻结预训练权重 $W_0\in\mathbb R^{d\times k}$，把更新量写为&lt;/p&gt;
+&lt;p&gt;$$
+W=W_0+\Delta W,\qquad \Delta W=BA,\qquad
+B\in\mathbb R^{d\times r},\quad A\in\mathbb R^{r\times k},
+\quad r\ll\min(d,k).
+$$&lt;/p&gt;
+&lt;p&gt;于是 $\operatorname{rank}(\Delta W)\le r$。只训练 $A,B$，可训练参数量就从 $dk$ 降到 $r(d+k)$。原论文用高斯随机数初始化 $A$，将 $B$ 初始化为零，使训练从 $\Delta W=0$ 开始。实际更新带有缩放系数 $\alpha/r$，以下内容中将其省略。&lt;/p&gt;
+&lt;h2&gt;3. 梯度分析&lt;/h2&gt;
+&lt;p&gt;LoRA 减少了可训练参数和显存开销，但权重矩阵的大小仍是 $d\times k$。它怎样减少训练计算量？设输入 $X\in\mathbb R^{b\times d}$，每行对应一个输入向量。前向传播有两种等价写法。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;① 先算权重更新，再乘输入。&lt;/strong&gt; 先算 $\Delta W=BA$，再算 $Y=X(W_0+\Delta W)$。记 $G=\partial\mathcal L/\partial Y\in\mathbb R^{b\times k}$，按此顺序反向传播得&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\frac{\partial\mathcal L}{\partial W}
+&amp;amp;=X^\top G\in\mathbb R^{d\times k},\
+\frac{\partial\mathcal L}{\partial B}
+&amp;amp;=(X^\top G)A^\top\in\mathbb R^{d\times r},\
+\frac{\partial\mathcal L}{\partial A}
+&amp;amp;=B^\top(X^\top G)\in\mathbb R^{r\times k}.
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;为得到 $A,B$ 的梯度，需要先算出完整的 $X^\top G$。这三次矩阵乘法的复杂度为 $O(bdk+2dkr)$。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;② 先算低秩分支，再与原输出相加。&lt;/strong&gt; 令 $Z=XB\in\mathbb R^{b\times r}$，则 $Y=XW_0+ZA$。沿低秩分支反向传播得&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+\frac{\partial\mathcal L}{\partial A}
+&amp;amp;=Z^\top G=(XB)^\top G\in\mathbb R^{r\times k},\
+\frac{\partial\mathcal L}{\partial Z}
+&amp;amp;=GA^\top\in\mathbb R^{b\times r},\
+\frac{\partial\mathcal L}{\partial B}
+&amp;amp;=X^\top(GA^\top)\in\mathbb R^{d\times r}.
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;这两种方法得到相同的参数梯度，但第二种复杂度为 $O(bdr+2bkr)$，明显小于第一种。所以，LoRA的前向传播应按照第二种方法进行。&lt;/p&gt;
+&lt;h2&gt;4. 权重矩阵与秩的选择&lt;/h2&gt;
+&lt;p&gt;对一个方阵 $W\in\mathbb R^{d\times d}$ 使用 LoRA，可训练参数量为 $2dr$。假设 Transformer 有 $L$ 层，每层对 $p$ 个这样的矩阵使用相同的秩 $r$，则&lt;/p&gt;
+&lt;p&gt;$$
+N_{\mathrm{LoRA}}=2Lpdr.
+$$&lt;/p&gt;
+&lt;p&gt;当 $L,d$ 给定时，固定参数预算就等价于固定 $pr$。可以只修改少数矩阵，给每个矩阵较大的 $r$；也可以修改更多矩阵，给每个矩阵较小的 $r$。在 GPT-3 的 WikiSQL 实验中，只修改 $W_q$、取 $r=8$，验证准确率为 $70.4%$；同时修改 $W_q,W_v$、各取 $r=4$，同一预算下达到 $73.7%$。&lt;/p&gt;
+&lt;p&gt;若固定修改的矩阵，增大 $r$ 又意味着什么？把更新量展开为&lt;/p&gt;
+&lt;p&gt;$$
+\Delta W=BA=\sum_{i=1}^r b_i a_i^\top,
+$$&lt;/p&gt;
+&lt;p&gt;其中 $b_i$ 是 $B$ 的第 $i$ 列，$a_i^\top$ 是 $A$ 的第 $i$ 行。每一项的秩至多为 $1$。定义 $\mathcal S_r={\Delta W:\operatorname{rank}(\Delta W)\le r}$，则 $\mathcal S_1\subseteq\mathcal S_2\subseteq\cdots\subseteq\mathcal S_d$，因此&lt;/p&gt;
+&lt;p&gt;$$
+\min_{\Delta W\in\mathcal S_{r+1}}\mathcal L(W_0+\Delta W)
+\le
+\min_{\Delta W\in\mathcal S_r}\mathcal L(W_0+\Delta W).
+$$&lt;/p&gt;
+&lt;p&gt;较大的 $r$ 能表示更多更新，理论上可达到的最小训练损失也更低或相同。接下来，我们来说明，较大的 $r$ 带来的性能提升往往比较微弱。&lt;/p&gt;
+&lt;h2&gt;5. 子空间分析&lt;/h2&gt;
+&lt;p&gt;取输入矩阵 $X$ 的一行 $x\in\mathbb R^{1\times d}$。将第 $\Delta W$ 左乘 $x$，得到&lt;/p&gt;
+&lt;p&gt;$$
+\Delta h=x\Delta W=(xB)A=\sum_{i=1}^{r}(xb_i),a_i^\top.
+$$&lt;/p&gt;
+&lt;p&gt;其中 $b_i$ 是 $B$ 的第 $i$ 列，$a_i^\top$ 是 $A$ 的第 $i$ 行。系数 $xb_i$ 取决于输入在 $b_i$ 方向上的分量，$a_i^\top$ 给出相应的输出方向。于是输入、输出两侧的子空间分别为&lt;/p&gt;
+&lt;p&gt;$$
+S_B=\operatorname{Col}(B)\subseteq\mathbb R^d,\qquad
+S_A=\operatorname{Row}(A)\subseteq\mathbb R^k.
+$$&lt;/p&gt;
+&lt;p&gt;若 $x^\top\perp S_B$，则所有 $xb_i=0$，从而 $\Delta h=0$。对任意输入，$\Delta h$ 都是 $A$ 各行的线性组合，因此始终属于 $S_A$。&lt;/p&gt;
+&lt;p&gt;为了找出 $B$ 的主要输入方向，对 $B$ 作奇异值分解，&lt;/p&gt;
+&lt;p&gt;$$
+B=U\Sigma V^\top=\sum_{p=1}^{r}\sigma_p u_p v_p^\top,\qquad
+U=[u_1,\ldots,u_r]\in\mathbb R^{d\times r},\qquad
+\sigma_1\ge\cdots\ge\sigma_r\ge0.
+$$&lt;/p&gt;
+&lt;p&gt;于是 $xB=\sum_{p=1}^r\sigma_p(xu_p)v_p^\top$。当输入为 $x=u_p^\top$ 时，$xB=\sigma_p v_p^\top$，长度为 $\sigma_p$。因此，取 $U_B^i=[u_1,\ldots,u_i]$，其列空间就是 $B$ 的前 $i$ 个左奇异向量张成的输入子空间。&lt;/p&gt;
+&lt;p&gt;设 $U=[u_1,\ldots,u_i]\in\mathbb R^{d\times i}$、$V=[v_1,\ldots,v_j]\in\mathbb R^{d\times j}$ 分别是两个子空间的正交归一基。由于 $VV^\top$ 是到 $\operatorname{Col}(V)$ 的正交投影，&lt;/p&gt;
+&lt;p&gt;$$
+\begin{aligned}
+|U^\top V|&lt;em&gt;F^2
+&amp;amp;=\sum&lt;/em&gt;{p=1}^{i}\sum_{q=1}^{j}(u_p^\top v_q)^2\
+&amp;amp;=\sum_{p=1}^{i}|VV^\top u_p|&lt;em&gt;2^2
+=\sum&lt;/em&gt;{p=1}^{i}|\operatorname{Proj}_{\operatorname{Col}(V)}u_p|_2^2.
+\end{aligned}
+$$&lt;/p&gt;
+&lt;p&gt;用较小的维数归一化，得到子空间相似度&lt;/p&gt;
+&lt;p&gt;$$
+\phi(U,V)=\frac{|U^\top V|_F^2}{\min(i,j)}\in[0,1].
+$$&lt;/p&gt;
+&lt;p&gt;$\phi=0$ 表示两个子空间正交；$\phi=1$ 表示较小的子空间完全包含在较大的子空间中。&lt;/p&gt;
+&lt;p&gt;论文比较 $r=8$ 与 $r=64$ 时的两次训练，两次训练使用同一个下游任务。实验中，最大的奇异值所对应的方向重叠最明显，其余方向的重叠较弱。这说明高秩 LoRA 虽能表示更多更新，但对该任务有用的方向可能只有少数几个。&lt;/p&gt;
+&lt;h2&gt;参考文献&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;Edward J. Hu 等. &lt;a href=&quot;https://arxiv.org/abs/2106.09685&quot;&gt;LoRA: Low-Rank Adaptation of Large Language Models&lt;/a&gt;. ICLR 2022.&lt;/li&gt;
+&lt;li&gt;苏剑林. &lt;a href=&quot;https://kexue.fm/archives/9590&quot;&gt;梯度视角下的LoRA：简介、分析、猜测及推广&lt;/a&gt;. 科学空间，2023 年 4 月 17 日。&lt;/li&gt;
+&lt;/ol&gt;
 </content:encoded></item><item><title>从策略梯度到PPO</title><link>https://miku.nikonikoni.blog/posts/%E4%BB%8E%E7%AD%96%E7%95%A5%E6%A2%AF%E5%BA%A6%E5%88%B0ppo/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/%E4%BB%8E%E7%AD%96%E7%95%A5%E6%A2%AF%E5%BA%A6%E5%88%B0ppo/</guid><description>从 REINFORCE 的梯度估计出发，推导自然策略梯度与 TRPO 的更新步，再用 PPO 的裁剪目标、KL 惩罚和优势估计推导PPO的一次完整更新。</description><pubDate>Tue, 08 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h2&gt;策略梯度与自然策略梯度&lt;/h2&gt;
 &lt;h3&gt;策略梯度的目标&lt;/h3&gt;
 &lt;h4&gt;平均状态值&lt;/h4&gt;
@@ -2813,105 +3250,6 @@ $$&lt;/p&gt;
 &lt;li&gt;&amp;lt;a id=&quot;ref-4&quot; name=&quot;ref-4&quot;&amp;gt;&amp;lt;/a&amp;gt;Schulman, J. 等（2015）．&lt;a href=&quot;https://proceedings.mlr.press/v37/schulman15.html&quot;&gt;Trust Region Policy Optimization&lt;/a&gt;．ICML，1889–1897。&lt;/li&gt;
 &lt;li&gt;&amp;lt;a id=&quot;ref-5&quot; name=&quot;ref-5&quot;&amp;gt;&amp;lt;/a&amp;gt;Schulman, J. 等（2017）．&lt;a href=&quot;https://arxiv.org/abs/1707.06347&quot;&gt;Proximal Policy Optimization Algorithms&lt;/a&gt;．arXiv:1707.06347。&lt;/li&gt;
 &lt;li&gt;&amp;lt;a id=&quot;ref-6&quot; name=&quot;ref-6&quot;&amp;gt;&amp;lt;/a&amp;gt;Schulman, J. 等（2015）．&lt;a href=&quot;https://arxiv.org/abs/1506.02438&quot;&gt;High-Dimensional Continuous Control Using Generalized Advantage Estimation&lt;/a&gt;．arXiv:1506.02438。&lt;/li&gt;
-&lt;/ol&gt;
-</content:encoded></item><item><title>从零开始的PEFT（一）——LoRA</title><link>https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%80lora/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/%E4%BB%8E%E9%9B%B6%E5%BC%80%E5%A7%8B%E7%9A%84peft%E4%B8%80lora/</guid><description>从全参数微调出发，推导 LoRA 的低秩更新与梯度计算，并分析低秩矩阵的子空间。</description><pubDate>Tue, 08 Dec 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;从零开始的PEFT（一）——LoRA&lt;/h1&gt;
-&lt;h2&gt;1. 全参数微调&lt;/h2&gt;
-&lt;p&gt;设已有一个预训练的自回归语言模型 $P_\Phi(y\mid x)$，其中 $\Phi$ 为模型参数，$x$ 为上下文，$y$ 为目标序列。给定下游任务的训练集 $\mathcal Z={(x_i,y_i)}_{i=1}^N$，微调目标为&lt;/p&gt;
-&lt;p&gt;$$
-\max_{\Phi}\sum_{(x,y)\in\mathcal Z}\sum_{t=1}^{|y|}
-\log P_\Phi(y_t\mid x,y_{&amp;lt;t}).
-$$&lt;/p&gt;
-&lt;p&gt;记预训练参数为 $\Phi_0$。从 $\Phi_0$ 出发，对负对数似然做梯度下降，得到 $\Phi^*=\Phi_0+\Delta\Phi$。全参数微调中，$|\Delta\Phi|=|\Phi_0|$，这使得每个下游任务都要训练并保存一整套参数更新，成本很高。&lt;/p&gt;
-&lt;h2&gt;2. LoRA 的方法&lt;/h2&gt;
-&lt;p&gt;我们希望用一个小参数集 $\theta$ 表示参数变化量 $\Delta\Phi=\Delta\Phi(\theta)$，使 $|\theta|\ll|\Phi_0|$。&lt;/p&gt;
-&lt;p&gt;先考虑一个简单情形。设 $\Phi_0\in\mathbb R^D$，若存在固定的投影矩阵 $P\in\mathbb R^{D\times m}$，使得 $m\ll D$ 时，参数 $\Phi=\Phi_0+P\theta$ 就能取得较好的下游任务表现，那么只需优化 $\theta\in\mathbb R^m$。&lt;/p&gt;
-&lt;p&gt;受低维更新的想法启发，LoRA 假设&lt;strong&gt;单个权重矩阵的更新量具有较低的有效秩&lt;/strong&gt;。训练时冻结预训练权重 $W_0\in\mathbb R^{d\times k}$，把更新量写为&lt;/p&gt;
-&lt;p&gt;$$
-W=W_0+\Delta W,\qquad \Delta W=BA,\qquad
-B\in\mathbb R^{d\times r},\quad A\in\mathbb R^{r\times k},
-\quad r\ll\min(d,k).
-$$&lt;/p&gt;
-&lt;p&gt;于是 $\operatorname{rank}(\Delta W)\le r$。只训练 $A,B$，可训练参数量就从 $dk$ 降到 $r(d+k)$。原论文用高斯随机数初始化 $A$，将 $B$ 初始化为零，使训练从 $\Delta W=0$ 开始。实际更新带有缩放系数 $\alpha/r$，以下内容中将其省略。&lt;/p&gt;
-&lt;h2&gt;3. 梯度分析&lt;/h2&gt;
-&lt;p&gt;LoRA 减少了可训练参数和显存开销，但权重矩阵的大小仍是 $d\times k$。它怎样减少训练计算量？设输入 $X\in\mathbb R^{b\times d}$，每行对应一个输入向量。前向传播有两种等价写法。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;① 先算权重更新，再乘输入。&lt;/strong&gt; 先算 $\Delta W=BA$，再算 $Y=X(W_0+\Delta W)$。记 $G=\partial\mathcal L/\partial Y\in\mathbb R^{b\times k}$，按此顺序反向传播得&lt;/p&gt;
-&lt;p&gt;$$
-\begin{aligned}
-\frac{\partial\mathcal L}{\partial W}
-&amp;amp;=X^\top G\in\mathbb R^{d\times k},\
-\frac{\partial\mathcal L}{\partial B}
-&amp;amp;=(X^\top G)A^\top\in\mathbb R^{d\times r},\
-\frac{\partial\mathcal L}{\partial A}
-&amp;amp;=B^\top(X^\top G)\in\mathbb R^{r\times k}.
-\end{aligned}
-$$&lt;/p&gt;
-&lt;p&gt;为得到 $A,B$ 的梯度，需要先算出完整的 $X^\top G$。这三次矩阵乘法的复杂度为 $O(bdk+2dkr)$。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;② 先算低秩分支，再与原输出相加。&lt;/strong&gt; 令 $Z=XB\in\mathbb R^{b\times r}$，则 $Y=XW_0+ZA$。沿低秩分支反向传播得&lt;/p&gt;
-&lt;p&gt;$$
-\begin{aligned}
-\frac{\partial\mathcal L}{\partial A}
-&amp;amp;=Z^\top G=(XB)^\top G\in\mathbb R^{r\times k},\
-\frac{\partial\mathcal L}{\partial Z}
-&amp;amp;=GA^\top\in\mathbb R^{b\times r},\
-\frac{\partial\mathcal L}{\partial B}
-&amp;amp;=X^\top(GA^\top)\in\mathbb R^{d\times r}.
-\end{aligned}
-$$&lt;/p&gt;
-&lt;p&gt;这两种方法得到相同的参数梯度，但第二种复杂度为 $O(bdr+2bkr)$，明显小于第一种。所以，LoRA的前向传播应按照第二种方法进行。&lt;/p&gt;
-&lt;h2&gt;4. 权重矩阵与秩的选择&lt;/h2&gt;
-&lt;p&gt;对一个方阵 $W\in\mathbb R^{d\times d}$ 使用 LoRA，可训练参数量为 $2dr$。假设 Transformer 有 $L$ 层，每层对 $p$ 个这样的矩阵使用相同的秩 $r$，则&lt;/p&gt;
-&lt;p&gt;$$
-N_{\mathrm{LoRA}}=2Lpdr.
-$$&lt;/p&gt;
-&lt;p&gt;当 $L,d$ 给定时，固定参数预算就等价于固定 $pr$。可以只修改少数矩阵，给每个矩阵较大的 $r$；也可以修改更多矩阵，给每个矩阵较小的 $r$。在 GPT-3 的 WikiSQL 实验中，只修改 $W_q$、取 $r=8$，验证准确率为 $70.4%$；同时修改 $W_q,W_v$、各取 $r=4$，同一预算下达到 $73.7%$。&lt;/p&gt;
-&lt;p&gt;若固定修改的矩阵，增大 $r$ 又意味着什么？把更新量展开为&lt;/p&gt;
-&lt;p&gt;$$
-\Delta W=BA=\sum_{i=1}^r b_i a_i^\top,
-$$&lt;/p&gt;
-&lt;p&gt;其中 $b_i$ 是 $B$ 的第 $i$ 列，$a_i^\top$ 是 $A$ 的第 $i$ 行。每一项的秩至多为 $1$。定义 $\mathcal S_r={\Delta W:\operatorname{rank}(\Delta W)\le r}$，则 $\mathcal S_1\subseteq\mathcal S_2\subseteq\cdots\subseteq\mathcal S_d$，因此&lt;/p&gt;
-&lt;p&gt;$$
-\min_{\Delta W\in\mathcal S_{r+1}}\mathcal L(W_0+\Delta W)
-\le
-\min_{\Delta W\in\mathcal S_r}\mathcal L(W_0+\Delta W).
-$$&lt;/p&gt;
-&lt;p&gt;较大的 $r$ 能表示更多更新，理论上可达到的最小训练损失也更低或相同。接下来，我们来说明，较大的 $r$ 带来的性能提升往往比较微弱。&lt;/p&gt;
-&lt;h2&gt;5. 子空间分析&lt;/h2&gt;
-&lt;p&gt;取输入矩阵 $X$ 的一行 $x\in\mathbb R^{1\times d}$。将第 $\Delta W$ 左乘 $x$，得到&lt;/p&gt;
-&lt;p&gt;$$
-\Delta h=x\Delta W=(xB)A=\sum_{i=1}^{r}(xb_i),a_i^\top.
-$$&lt;/p&gt;
-&lt;p&gt;其中 $b_i$ 是 $B$ 的第 $i$ 列，$a_i^\top$ 是 $A$ 的第 $i$ 行。系数 $xb_i$ 取决于输入在 $b_i$ 方向上的分量，$a_i^\top$ 给出相应的输出方向。于是输入、输出两侧的子空间分别为&lt;/p&gt;
-&lt;p&gt;$$
-S_B=\operatorname{Col}(B)\subseteq\mathbb R^d,\qquad
-S_A=\operatorname{Row}(A)\subseteq\mathbb R^k.
-$$&lt;/p&gt;
-&lt;p&gt;若 $x^\top\perp S_B$，则所有 $xb_i=0$，从而 $\Delta h=0$。对任意输入，$\Delta h$ 都是 $A$ 各行的线性组合，因此始终属于 $S_A$。&lt;/p&gt;
-&lt;p&gt;为了找出 $B$ 的主要输入方向，对 $B$ 作奇异值分解，&lt;/p&gt;
-&lt;p&gt;$$
-B=U\Sigma V^\top=\sum_{p=1}^{r}\sigma_p u_p v_p^\top,\qquad
-U=[u_1,\ldots,u_r]\in\mathbb R^{d\times r},\qquad
-\sigma_1\ge\cdots\ge\sigma_r\ge0.
-$$&lt;/p&gt;
-&lt;p&gt;于是 $xB=\sum_{p=1}^r\sigma_p(xu_p)v_p^\top$。当输入为 $x=u_p^\top$ 时，$xB=\sigma_p v_p^\top$，长度为 $\sigma_p$。因此，取 $U_B^i=[u_1,\ldots,u_i]$，其列空间就是 $B$ 的前 $i$ 个左奇异向量张成的输入子空间。&lt;/p&gt;
-&lt;p&gt;设 $U=[u_1,\ldots,u_i]\in\mathbb R^{d\times i}$、$V=[v_1,\ldots,v_j]\in\mathbb R^{d\times j}$ 分别是两个子空间的正交归一基。由于 $VV^\top$ 是到 $\operatorname{Col}(V)$ 的正交投影，&lt;/p&gt;
-&lt;p&gt;$$
-\begin{aligned}
-|U^\top V|&lt;em&gt;F^2
-&amp;amp;=\sum&lt;/em&gt;{p=1}^{i}\sum_{q=1}^{j}(u_p^\top v_q)^2\
-&amp;amp;=\sum_{p=1}^{i}|VV^\top u_p|&lt;em&gt;2^2
-=\sum&lt;/em&gt;{p=1}^{i}|\operatorname{Proj}_{\operatorname{Col}(V)}u_p|_2^2.
-\end{aligned}
-$$&lt;/p&gt;
-&lt;p&gt;用较小的维数归一化，得到子空间相似度&lt;/p&gt;
-&lt;p&gt;$$
-\phi(U,V)=\frac{|U^\top V|_F^2}{\min(i,j)}\in[0,1].
-$$&lt;/p&gt;
-&lt;p&gt;$\phi=0$ 表示两个子空间正交；$\phi=1$ 表示较小的子空间完全包含在较大的子空间中。&lt;/p&gt;
-&lt;p&gt;论文比较 $r=8$ 与 $r=64$ 时的两次训练，两次训练使用同一个下游任务。实验中，最大的奇异值所对应的方向重叠最明显，其余方向的重叠较弱。这说明高秩 LoRA 虽能表示更多更新，但对该任务有用的方向可能只有少数几个。&lt;/p&gt;
-&lt;h2&gt;参考文献&lt;/h2&gt;
-&lt;ol&gt;
-&lt;li&gt;Edward J. Hu 等. &lt;a href=&quot;https://arxiv.org/abs/2106.09685&quot;&gt;LoRA: Low-Rank Adaptation of Large Language Models&lt;/a&gt;. ICLR 2022.&lt;/li&gt;
-&lt;li&gt;苏剑林. &lt;a href=&quot;https://kexue.fm/archives/9590&quot;&gt;梯度视角下的LoRA：简介、分析、猜测及推广&lt;/a&gt;. 科学空间，2023 年 4 月 17 日。&lt;/li&gt;
 &lt;/ol&gt;
 </content:encoded></item><item><title>LLM中的提示词压缩工程</title><link>https://miku.nikonikoni.blog/posts/llm%E4%B8%AD%E7%9A%84%E6%8F%90%E7%A4%BA%E8%AF%8D%E5%8E%8B%E7%BC%A9%E5%B7%A5%E7%A8%8B/</link><guid isPermaLink="true">https://miku.nikonikoni.blog/posts/llm%E4%B8%AD%E7%9A%84%E6%8F%90%E7%A4%BA%E8%AF%8D%E5%8E%8B%E7%BC%A9%E5%B7%A5%E7%A8%8B/</guid><description>一篇关于提示词压缩工程的综述</description><pubDate>Thu, 26 Nov 2026 00:00:00 GMT</pubDate><content:encoded>&lt;h1&gt;LLM中的提示词压缩工程&lt;/h1&gt;
 &lt;p&gt;在自回归LLM中，模型接收提示词并将其映射为词嵌入向量，然后在每一层计算key和value，并存入缓存。然而，当上下文窗口变长时，过长的提示词可能增加计算量，导致模型推理效率下降；也可能“稀释”模型的注意力分配，导致模型输出质量下降。本文将介绍多种常见的提示词压缩方法。 &amp;lt;a id=&quot;use-1&quot; name=&quot;use-1&quot;&amp;gt;&amp;lt;/a&amp;gt;&lt;a href=&quot;#ref-1&quot;&gt;〔1〕&lt;/a&gt; &amp;lt;a id=&quot;use-2&quot; name=&quot;use-2&quot;&amp;gt;&amp;lt;/a&amp;gt;&lt;a href=&quot;#ref-2&quot;&gt;〔2〕&lt;/a&gt;&lt;/p&gt;
