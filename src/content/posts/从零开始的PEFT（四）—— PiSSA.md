@@ -2,7 +2,7 @@
 title: 从零开始的PEFT（四）—— PiSSA
 image: /assets/post-card/post-card-31-v20260819.jpg
 cardImagePosition: center 25%
-published: 2026-12-19
+published: 2026-12-20
 description: 从 LoRA 的随机初始化局限性出发，分析 PiSSA 基于SVD的训练机制、梯度更新特性及 QPiSSA 的量化优势。
 tags:
   - Fine-tuning
